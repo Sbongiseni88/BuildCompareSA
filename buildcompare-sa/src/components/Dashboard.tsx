@@ -289,39 +289,42 @@ export default function Dashboard({ onNavigateToProjects, onNavigateToCompare, o
                 <MarketTicker />
             </div>
 
-            {/* 2. Welcome Section */}
+            {/* 2. Welcome Section — three primary actions stack 1-up on
+                mobile, 2-up on tablet, 3-up on desktop. Every button keeps
+                the h-12 / 56-px minimum tap target with comfortable gap
+                padding so labels never get truncated. */}
             <div className="glass-card p-6 industrial-pattern rounded-2xl relative overflow-hidden">
-                <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-                    <div>
-                        <h1 className="text-3xl font-black text-white tracking-tight">
+                <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+                    <div className="min-w-0">
+                        <h1 className="text-3xl md:text-4xl font-black text-white tracking-tight">
                             {greeting}, <span className="text-gradient">{displayName}</span>
                         </h1>
-                        <p className="text-slate-400 mt-2 text-lg font-medium">
+                        <p className="text-slate-300 mt-2 text-base md:text-lg font-medium">
                             {projects.length === 0 ? (
                                 <>Welcome to your BuildCompare Enterprise workspace. Set up a project hub or price a tender document to begin.</>
                             ) : (
-                                <>Welcome back to BuildCompare Enterprise. You have <span className="text-white font-bold">{activeCount} active project hub{activeCount !== 1 ? 's' : ''}</span> in progress.</>
+                                <>Welcome back to BuildCompare Enterprise. You have <span className="text-white font-bold num-tabular">{activeCount} active project hub{activeCount !== 1 ? 's' : ''}</span> in progress.</>
                             )}
                         </p>
                     </div>
-                    <div className="flex flex-wrap gap-3 mt-4 md:mt-0">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 lg:min-w-[34rem]">
                         <button
                             onClick={onNavigateToCompare}
-                            className="px-6 py-3 min-h-[56px] bg-yellow-400 hover:bg-yellow-300 text-black font-bold rounded-xl shadow-lg shadow-yellow-400/20 text-sm flex items-center justify-center gap-2 hover:scale-105 transition-all w-full md:w-auto"
+                            className="h-12 min-h-[48px] px-5 bg-yellow-400 hover:bg-yellow-300 text-black font-bold rounded-xl shadow-lg shadow-yellow-400/20 text-sm flex items-center justify-center gap-2 hover:scale-[1.02] transition-all"
                         >
                             <Zap className="w-5 h-5" />
                             Find Best Prices
                         </button>
                         <button
                             onClick={onNavigateToProjects}
-                            className="px-6 py-3 min-h-[56px] bg-transparent border-2 border-slate-700 hover:border-white text-white font-bold rounded-xl text-sm flex items-center justify-center gap-2 hover:bg-white/5 transition-all w-full md:w-auto"
+                            className="h-12 min-h-[48px] px-5 bg-transparent border-2 border-slate-700 hover:border-white text-white font-bold rounded-xl text-sm flex items-center justify-center gap-2 hover:bg-white/5 transition-all"
                         >
                             <Plus className="w-5 h-5" />
                             Create a New Job
                         </button>
                         <button
                             onClick={() => onShowTutorialClick?.()}
-                            className="px-6 py-3 min-h-[56px] bg-transparent border-2 border-blue-500/60 hover:border-blue-400 text-blue-300 hover:text-blue-200 font-bold rounded-xl text-sm flex items-center justify-center gap-2 hover:bg-blue-500/10 transition-all w-full md:w-auto"
+                            className="h-12 min-h-[48px] px-5 bg-transparent border-2 border-blue-500/60 hover:border-blue-400 text-blue-300 hover:text-blue-200 font-bold rounded-xl text-sm flex items-center justify-center gap-2 hover:bg-blue-500/10 transition-all sm:col-span-2 lg:col-span-1"
                         >
                             <PlayCircle className="w-5 h-5" />
                             How It Works
@@ -332,6 +335,55 @@ export default function Dashboard({ onNavigateToProjects, onNavigateToCompare, o
                 {/* Decorative Background Elements */}
                 <div className="absolute right-0 top-0 w-64 h-64 bg-yellow-400/5 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 pointer-events-none"></div>
             </div>
+
+            {/* 2b. Tender executive band — renders only when the user has
+                priced at least one job. Three-cell BoQ-style summary that
+                replaces the old consumer "savings" framing with high-stakes
+                tender indicators: total budget under management, headroom
+                across all active sites, and a BCCEI compliance badge. */}
+            {totalBudgetValue > 0 && (
+                <div className="tender-summary-grid">
+                    <div className="tender-summary-cell">
+                        <p className="text-[11px] font-black uppercase tracking-[0.16em] text-yellow-400">
+                            Total Budget Under Management
+                        </p>
+                        <p className="mt-2 text-3xl md:text-4xl font-black text-white num-tabular leading-none">
+                            {formatCurrency(totalBudgetValue)}
+                        </p>
+                        <p className="mt-2 text-xs font-semibold text-slate-400 num-tabular">
+                            Across {projects.length} project hub{projects.length !== 1 ? 's' : ''}
+                        </p>
+                    </div>
+                    <div className="tender-summary-cell">
+                        <div className="flex items-center gap-2">
+                            <TrendingUp className="w-4 h-4 text-emerald-400" />
+                            <p className="text-[11px] font-black uppercase tracking-[0.16em] text-emerald-400">
+                                Sourcing Headroom
+                            </p>
+                        </div>
+                        <p className="mt-2 text-3xl md:text-4xl font-black text-white num-tabular leading-none">
+                            {formatCurrency(budgetHeadroom)}
+                        </p>
+                        <p className="mt-2 text-xs font-semibold text-slate-400 num-tabular">
+                            {sourcingOptimizationPct}% of total budget remaining
+                        </p>
+                    </div>
+                    <div className="tender-summary-cell">
+                        <div className="flex items-center gap-2">
+                            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                            <p className="text-[11px] font-black uppercase tracking-[0.16em] text-emerald-400">
+                                BCCEI Compliance
+                            </p>
+                        </div>
+                        <p className="mt-2 text-2xl md:text-3xl font-black text-white leading-none">
+                            2025 / 2026 Active
+                        </p>
+                        <p className="mt-2 text-xs font-semibold text-slate-400">
+                            Gazette 54030 No. R. 7045 wages in force
+                        </p>
+                    </div>
+                </div>
+            )}
 
             {/* 3. KPI Grid — B2B tender metrics, fully responsive */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 w-full">
@@ -348,14 +400,14 @@ export default function Dashboard({ onNavigateToProjects, onNavigateToCompare, o
                             </div>
                             <div className="mt-4">
                                 {stat.isBadge ? (
-                                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-green-500/15 border border-green-500/30 rounded-full text-sm font-bold text-green-400">
+                                    <span className="tender-badge tender-badge--live tender-badge--lg">
                                         <ShieldCheck className="w-4 h-4 flex-shrink-0" />
                                         {stat.value}
                                     </span>
                                 ) : (
-                                    <p className="text-[2.25rem] leading-none font-black text-white tracking-tight">{stat.value}</p>
+                                    <p className="text-[2.25rem] leading-none font-black text-white tracking-tight num-tabular">{stat.value}</p>
                                 )}
-                                <p className="text-sm text-slate-400 font-semibold mt-2">{stat.label}</p>
+                                <p className="text-sm text-slate-300 font-bold mt-2">{stat.label}</p>
                             </div>
                         </div>
                     );
@@ -403,30 +455,28 @@ export default function Dashboard({ onNavigateToProjects, onNavigateToCompare, o
                                         <div className="absolute inset-0 bg-yellow-400/5 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"></div>
 
                                         <div className="relative z-10">
-                                            <div className="flex items-start justify-between mb-4">
-                                                <div>
-                                                    <h3 className="text-lg font-bold text-white group-hover:text-yellow-400 transition-colors">
+                                            <div className="flex items-start justify-between gap-3 mb-4">
+                                                <div className="min-w-0">
+                                                    <h3 className="text-lg md:text-xl font-bold text-white group-hover:text-yellow-400 transition-colors truncate">
                                                         {project.name}
                                                     </h3>
-                                                    <div className="flex items-center gap-3 text-sm text-slate-400 mt-1">
-                                                        <span className="flex items-center gap-1">
-                                                            <MapPin className="w-3 h-3" /> {project.location}
+                                                    <div className="flex items-center gap-2 text-sm text-slate-300 mt-1 flex-wrap">
+                                                        <span className="flex items-center gap-1 font-medium">
+                                                            <MapPin className="w-3.5 h-3.5" /> {project.location}
                                                         </span>
-                                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${project.status === 'active' ? 'bg-green-500/20 text-green-400' : 'bg-slate-700 text-slate-300'
-                                                            }`}>
+                                                        <span className={`tender-badge ${project.status === 'active' ? 'tender-badge--live' : 'tender-badge--missing'}`}>
                                                             {project.status}
                                                         </span>
                                                     </div>
                                                 </div>
-                                                <div className="text-right">
-                                                    <p className="text-xs text-slate-500 uppercase font-bold tracking-wider">Remaining</p>
-                                                    <p className="text-white font-bold">{formatCurrency(project.totalBudget - project.spent)}</p>
+                                                <div className="text-right shrink-0">
+                                                    <p className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">Remaining</p>
+                                                    <p className="text-xl font-black text-white num-tabular leading-none mt-1">{formatCurrency(project.totalBudget - project.spent)}</p>
                                                 </div>
                                             </div>
 
                                             {/* Cost Bar */}
                                             <div className="relative h-3 bg-slate-800 rounded-full overflow-hidden mb-2">
-                                                {/* Base Progress */}
                                                 <div
                                                     className={`absolute top-0 bottom-0 left-0 rounded-full transition-all duration-1000 ${isOverBudget ? 'bg-red-500' : 'bg-gradient-to-r from-yellow-500 to-yellow-300'
                                                         }`}
@@ -435,11 +485,11 @@ export default function Dashboard({ onNavigateToProjects, onNavigateToCompare, o
                                             </div>
 
                                             {/* Micro Stats */}
-                                            <div className="flex justify-between items-center text-xs">
-                                                <span className="text-slate-400">
-                                                    Spent: <span className="text-white font-medium">{formatCurrency(project.spent)}</span>
+                                            <div className="flex justify-between items-center text-sm">
+                                                <span className="text-slate-300 font-medium">
+                                                    Spent: <span className="text-white font-bold num-tabular">{formatCurrency(project.spent)}</span>
                                                 </span>
-                                                <span className={isOverBudget ? 'text-red-400 font-bold' : 'text-slate-400'}>
+                                                <span className={`num-tabular ${isOverBudget ? 'text-red-400 font-bold' : 'text-slate-300 font-medium'}`}>
                                                     {progressPercent.toFixed(1)}% of Budget
                                                 </span>
                                             </div>

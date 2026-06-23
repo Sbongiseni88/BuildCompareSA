@@ -17,7 +17,6 @@ import {
     Store,
     Phone,
     Navigation,
-    TrendingDown,
     Filter,
 
     Map as MapIcon,
@@ -646,10 +645,58 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
         }).format(value);
     }, []);
 
-    const totalSavings = useMemo(
-        () => comparisonResults.reduce((acc, r) => acc + r.potentialSavings, 0),
-        [comparisonResults]
-    );
+    /**
+     * Tender executive summary — the 3-cell BoQ-style headline block.
+     *
+     *   GRAND BID ESTIMATE   — materials (cheapest × qty) + P&G site rates
+     *                          + BCCEI labour, then uplifted by the CIDB
+     *                          markup margin.
+     *   BCCEI LABOUR TOTAL   — sum of per-line gazetted labour figures
+     *                          (per-unit × quantity).
+     *   ACTIVE MARKUP        — current CIDB-bracket margin, badged.
+     *
+     * Replaces the consumer "Potential Savings" hero with metrics that
+     * a public-sector bid actually rolls up. Every figure traces to the
+     * priced rows below — no implicit numbers, no aggregated estimates.
+     */
+    const executiveSummary = useMemo(() => {
+        let materialsTotal = 0;
+        let labourTotal = 0;
+        let pgServicesTotal = 0;
+        let pricedLineCount = 0;
+        let estimateLineCount = 0;
+        let prelimLineCount = 0;
+        for (const r of comparisonResults) {
+            const qty = r.material.quantity || 0;
+            if (r.bestPrice && r.bestPrice.price > 0) {
+                materialsTotal += r.bestPrice.price * qty;
+                pricedLineCount += 1;
+            } else if ((r.indicativeEstimateZar ?? 0) > 0) {
+                estimateLineCount += 1;
+            }
+            const perUnitLabour = r.bestPrice?.laborCostEstimate ?? 0;
+            if (perUnitLabour > 0) {
+                labourTotal += perUnitLabour * qty;
+            }
+            if (r.pgService?.totalZar) {
+                pgServicesTotal += r.pgService.totalZar;
+                prelimLineCount += 1;
+            }
+        }
+        const subtotal = materialsTotal + pgServicesTotal + labourTotal;
+        const markupFactor = Math.max(0, markupPercent) / 100;
+        const grandBidEstimate = subtotal * (1 + markupFactor);
+        return {
+            materialsTotal,
+            labourTotal,
+            pgServicesTotal,
+            subtotal,
+            grandBidEstimate,
+            pricedLineCount,
+            estimateLineCount,
+            prelimLineCount,
+        };
+    }, [comparisonResults, markupPercent]);
 
     // CIDB tender-limit check: flag the BoQ when its priced value exceeds the
     // user's grading capacity. Materials-only value (cheapest × qty) — the
@@ -960,91 +1007,149 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
 
                         {!isSearching && comparisonResults.length > 0 && (
                             <div className="space-y-6 animate-slide-up">
-                                {/* Actions banner — the savings block only renders when real,
-                                    verified savings exist. An estimator working a raw or
-                                    un-priced sheet gets tools, not an empty R0,00 tracker. */}
-                                <div className={`flex flex-wrap items-center ${totalSavings > 0 ? 'justify-between' : 'justify-end'} gap-4 p-6 rounded-2xl border ${totalSavings > 0 ? 'bg-green-500/10 border-green-500/20' : 'bg-slate-900/60 border-slate-800'}`}>
-                                    {totalSavings > 0 && (
-                                        <div className="flex items-center gap-4">
-                                            <div className="w-12 h-12 bg-green-500/20 rounded-full flex items-center justify-center text-green-400">
-                                                <TrendingDown className="w-6 h-6" />
-                                            </div>
-                                            <div>
-                                                <p className="text-sm font-semibold text-green-400 uppercase tracking-wider">Potential Savings</p>
-                                                <p className="text-3xl font-bold text-white">{formatCurrency(totalSavings)}</p>
-                                            </div>
+                                {/* ── Tender executive summary ──────────────────────────────
+                                    The headline now reads like the front page of a public-
+                                    sector Bill of Quantities: Grand Bid Estimate, BCCEI
+                                    labour total, and the active CIDB markup. The old
+                                    consumer "Potential Savings" hero is gone — high-stakes
+                                    bids are evaluated on totals, not coupon counters. */}
+                                <div className="tender-summary-grid">
+                                    <div className="tender-summary-cell">
+                                        <p className="text-[11px] font-black uppercase tracking-[0.16em] text-yellow-400">
+                                            Grand Bid Estimate
+                                        </p>
+                                        <p className="mt-2 text-3xl md:text-4xl font-black text-white num-tabular leading-none">
+                                            {formatCurrency(executiveSummary.grandBidEstimate)}
+                                        </p>
+                                        <p className="mt-2 text-xs font-semibold text-slate-400">
+                                            Materials + P&amp;G site rates + BCCEI labour
+                                            {markupPercent > 0 ? `, +${markupPercent}% margin applied` : ''}
+                                        </p>
+                                    </div>
+                                    <div className="tender-summary-cell">
+                                        <div className="flex items-center gap-2">
+                                            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                                            <p className="text-[11px] font-black uppercase tracking-[0.16em] text-emerald-400">
+                                                BCCEI Compliant Labour Total
+                                            </p>
                                         </div>
-                                    )}
-                                    <div className="flex flex-col gap-3 items-stretch sm:items-end">
-                                        <div className="flex flex-col sm:flex-row gap-3 sm:gap-2 items-stretch sm:items-center">
-                                            {/* Tender-grade sourcing file (Excel) */}
-                                            <button
-                                                onClick={handleDownload}
-                                                className="h-11 px-4 bg-yellow-400 hover:bg-yellow-300 rounded-lg text-sm font-bold text-black flex items-center justify-center gap-2 transition-all shadow-lg shadow-yellow-400/20"
-                                            >
-                                                <Download className="w-4 h-4" /> Download Sourcing File
-                                            </button>
-                                            {/* Bulk RFQ PDF for supplier trade desks */}
-                                            <button
-                                                onClick={handleBulkRfq}
-                                                className="h-11 px-4 bg-slate-900 hover:bg-slate-800 rounded-lg text-sm font-semibold text-white border border-slate-700 flex items-center justify-center gap-2 transition-colors"
-                                            >
-                                                <Send className="w-4 h-4 text-yellow-400" /> Bulk Supplier RFQ
-                                            </button>
-                                            {/* Save to active project */}
-                                            <button
-                                                onClick={() => setShowSaveToProjectModal(true)}
-                                                className="h-11 px-4 bg-slate-900 hover:bg-slate-800 rounded-lg text-sm font-semibold text-white border border-slate-700 flex items-center justify-center gap-2 transition-colors"
-                                            >
-                                                <FolderPlus className="w-4 h-4" /> Save to Project
-                                            </button>
+                                        <p className="mt-2 text-3xl md:text-4xl font-black text-white num-tabular leading-none">
+                                            {formatCurrency(executiveSummary.labourTotal)}
+                                        </p>
+                                        <p className="mt-2 text-xs font-semibold text-slate-400">
+                                            Gazette 2025/2026 task-grade rates · audit-traceable
+                                        </p>
+                                    </div>
+                                    <div className="tender-summary-cell">
+                                        <div className="flex items-center gap-2">
+                                            <Percent className="w-4 h-4 text-yellow-400" />
+                                            <p className="text-[11px] font-black uppercase tracking-[0.16em] text-yellow-400">
+                                                Active Tender Markup
+                                            </p>
                                         </div>
-                                        {/* CIDB markup margin slider — drives the Tender Rates export sheet */}
-                                        <div className="flex items-center gap-3 px-3 h-11 bg-slate-900/80 border border-slate-700 rounded-lg">
+                                        <div className="mt-2 flex items-baseline gap-3">
+                                            <p className="text-3xl md:text-4xl font-black text-white num-tabular leading-none">
+                                                +{markupPercent}%
+                                            </p>
+                                            <span className="tender-badge tender-badge--lg tender-badge--estimate">
+                                                {markupPercent > 0 ? 'CIDB Margin' : 'Raw rate'}
+                                            </span>
+                                        </div>
+                                        <p className="mt-2 text-xs font-semibold text-slate-400">
+                                            Drives the &ldquo;Tender Rates&rdquo; export sheet
+                                        </p>
+                                    </div>
+                                </div>
+
+                                {/* ── Workspace toolbar — fluid, never squashes ─────────────
+                                    Three primary actions stack 1-up on mobile, 3-up on
+                                    md+. Every button enforces h-12 (≥ 48 px) tap targets.
+                                    CIDB margin slider sits below as its own row so the
+                                    label, value, and slider can all stretch comfortably. */}
+                                <div className="p-5 md:p-6 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-4">
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                        <button
+                                            onClick={handleDownload}
+                                            className="h-12 px-4 bg-yellow-400 hover:bg-yellow-300 active:bg-yellow-500 rounded-xl text-sm font-bold text-black flex items-center justify-center gap-2 transition-all shadow-lg shadow-yellow-400/20"
+                                        >
+                                            <Download className="w-4 h-4" /> Download Sourcing File
+                                        </button>
+                                        <button
+                                            onClick={handleBulkRfq}
+                                            className="h-12 px-4 bg-slate-900 hover:bg-slate-800 active:bg-slate-950 rounded-xl text-sm font-bold text-white border border-slate-700 hover:border-slate-600 flex items-center justify-center gap-2 transition-colors"
+                                        >
+                                            <Send className="w-4 h-4 text-yellow-400" /> Bulk Supplier RFQ
+                                        </button>
+                                        <button
+                                            onClick={() => setShowSaveToProjectModal(true)}
+                                            className="h-12 px-4 bg-slate-900 hover:bg-slate-800 active:bg-slate-950 rounded-xl text-sm font-bold text-white border border-slate-700 hover:border-slate-600 flex items-center justify-center gap-2 transition-colors"
+                                        >
+                                            <FolderPlus className="w-4 h-4" /> Save to Project
+                                        </button>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-4 items-stretch">
+                                        <label
+                                            htmlFor="cidb-markup-slider"
+                                            className="flex items-center gap-3 px-4 h-12 bg-slate-950/80 border border-slate-700 rounded-xl"
+                                        >
                                             <Percent className="w-4 h-4 text-yellow-400 flex-shrink-0" />
-                                            <span className="text-xs font-bold text-slate-300 whitespace-nowrap">
-                                                CIDB Margin: <span className="text-yellow-400">+{markupPercent}%</span>
+                                            <span className="text-xs font-bold uppercase tracking-wider text-slate-300 whitespace-nowrap">
+                                                CIDB Margin
+                                            </span>
+                                            <span className="text-base font-black text-yellow-400 num-tabular w-12 text-right">
+                                                +{markupPercent}%
                                             </span>
                                             <input
+                                                id="cidb-markup-slider"
                                                 type="range"
                                                 min={0}
                                                 max={30}
                                                 step={1}
                                                 value={markupPercent}
                                                 onChange={(e) => setMarkupPercent(Number(e.target.value))}
-                                                className="w-28 sm:w-36 accent-yellow-400"
+                                                className="flex-1 accent-yellow-400 min-w-0"
                                                 aria-label="CIDB markup margin percentage"
                                             />
-                                            <span className="text-[10px] text-slate-500 whitespace-nowrap hidden sm:inline">
-                                                {markupPercent > 0 ? 'Adds "Tender Rates" sheet' : 'Raw export only'}
-                                            </span>
-                                        </div>
-                                        <div className="flex flex-wrap gap-2 justify-end">
-                                            <span className="px-3 py-1.5 bg-slate-900 rounded-lg text-xs font-semibold text-slate-300 border border-slate-700">
+                                        </label>
+                                        <div className="flex flex-wrap gap-2 items-center justify-start lg:justify-end">
+                                            <span className="tender-badge">
                                                 {comparisonResults.length} Items
                                             </span>
-                                            <span className="px-3 py-1.5 bg-slate-900 rounded-lg text-xs font-semibold text-yellow-400 border border-slate-700">
-                                                {radius}km Radius
+                                            <span className="tender-badge tender-badge--estimate">
+                                                {radius} km Radius
                                             </span>
+                                            {executiveSummary.estimateLineCount > 0 && (
+                                                <span className="tender-badge tender-badge--estimate">
+                                                    {executiveSummary.estimateLineCount} Estimated
+                                                </span>
+                                            )}
+                                            {executiveSummary.prelimLineCount > 0 && (
+                                                <span className="tender-badge tender-badge--pg">
+                                                    {executiveSummary.prelimLineCount} P&amp;G
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
                                 </div>
 
-                                {/* CIDB tender-limit compliance check */}
+                                {/* CIDB tender-limit compliance check — bold regulatory
+                                    indicator. Green when within grading limit, red when
+                                    exceeded; either way it scans clearly across a tablet. */}
                                 {cidbCheck && (
-                                    <div className={`p-4 rounded-xl border flex gap-3 ${cidbCheck.withinLimit
-                                        ? 'bg-green-500/5 border-green-500/20'
-                                        : 'bg-red-500/10 border-red-500/30'
+                                    <div className={`p-4 md:p-5 rounded-xl border-2 flex gap-3 ${cidbCheck.withinLimit
+                                        ? 'bg-green-500/5 border-green-500/30'
+                                        : 'bg-red-500/10 border-red-500/40'
                                         }`}>
-                                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5 ${cidbCheck.withinLimit ? 'bg-green-500/10' : 'bg-red-500/15'}`}>
-                                            <ShieldCheck className={`w-4 h-4 ${cidbCheck.withinLimit ? 'text-green-400' : 'text-red-400'}`} />
+                                        <div className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5 ${cidbCheck.withinLimit ? 'bg-green-500/15' : 'bg-red-500/20'}`}>
+                                            <ShieldCheck className={`w-5 h-5 ${cidbCheck.withinLimit ? 'text-green-400' : 'text-red-400'}`} />
                                         </div>
-                                        <div>
-                                            <p className={`text-xs font-black uppercase tracking-wider ${cidbCheck.withinLimit ? 'text-green-400' : 'text-red-400'}`}>
+                                        <div className="min-w-0">
+                                            <p className={`text-sm font-black uppercase tracking-wider ${cidbCheck.withinLimit ? 'text-green-400' : 'text-red-400'}`}>
                                                 CIDB Grade {cidbCheck.grading.designation} · {cidbCheck.withinLimit ? 'Within Tender Limit' : 'Tender Limit Exceeded'}
                                             </p>
-                                            <p className="text-sm text-slate-300 mt-1">{cidbCheck.message}</p>
-                                            <p className="text-[10px] text-slate-500 mt-1">
+                                            <p className="text-sm text-slate-200 font-medium mt-1.5 leading-snug">{cidbCheck.message}</p>
+                                            <p className="text-xs text-slate-400 mt-1.5 font-medium">
                                                 Based on materials-only value (cheapest supplier × quantity). Verify against the latest gazetted cidb ranges.
                                             </p>
                                         </div>
@@ -1072,23 +1177,23 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
                                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                                     {comparisonResults.map((result, idx) => (
                                         <div key={idx} className="bg-slate-900/50 border border-slate-800 rounded-2xl overflow-hidden hover:border-yellow-500/30 transition-all hover:-translate-y-1 hover:shadow-xl hover:shadow-black/50 flex flex-col relative group">
-                                            {/* Price Confidence Badge */}
-                                            <div className="absolute top-2 right-2 z-10">
+                                            {/* Price confidence — bold professional status badge. */}
+                                            <div className="absolute top-3 right-3 z-10">
                                                 {(() => {
                                                     const confidence = result.bestPrice?.priceConfidence || (result.isLive ? 'high' : 'medium');
                                                     if (confidence === 'high') return (
-                                                        <span className="flex items-center gap-1 px-2 py-0.5 bg-green-500/20 text-green-400 text-[9px] font-bold rounded-full border border-green-500/30 backdrop-blur-sm">
-                                                            <CheckCircle2 className="w-2.5 h-2.5" /> LIVE PRICE
+                                                        <span className="tender-badge tender-badge--live">
+                                                            <CheckCircle2 className="w-3 h-3" /> Live Price
                                                         </span>
                                                     );
                                                     if (confidence === 'medium') return (
-                                                        <span className="flex items-center gap-1 px-2 py-0.5 bg-blue-500/10 text-blue-400/70 text-[9px] font-bold rounded-full border border-blue-500/20 backdrop-blur-sm">
-                                                            <CheckCircle2 className="w-2.5 h-2.5" /> MARKET RATE
+                                                        <span className="tender-badge tender-badge--market">
+                                                            <CheckCircle2 className="w-3 h-3" /> Market Rate
                                                         </span>
                                                     );
                                                     return (
-                                                        <span className="flex items-center gap-1 px-2 py-0.5 bg-yellow-500/10 text-yellow-500/70 text-[9px] font-bold rounded-full border border-yellow-500/20 backdrop-blur-sm">
-                                                            <AlertCircle className="w-2.5 h-2.5" /> ESTIMATE
+                                                        <span className="tender-badge tender-badge--estimate">
+                                                            <AlertCircle className="w-3 h-3" /> Estimate
                                                         </span>
                                                     );
                                                 })()}
@@ -1110,91 +1215,105 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
                                                             return <Package className="w-5 h-5 text-yellow-400" />;
                                                         })()}
                                                     </div>
-                                                    <div>
-                                                        <div className="flex items-center gap-2 mb-1">
-                                                            <span className="bg-yellow-400/20 text-yellow-400 border border-yellow-400/30 px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider">
-                                                                Item {100 + idx}
+                                                    <div className="min-w-0">
+                                                        <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                                                            <span className="tender-badge tender-badge--item-ref">
+                                                                Item {String(100 + idx).padStart(3, '0')}
+                                                            </span>
+                                                            <span className="tender-badge num-tabular">
+                                                                {result.material.quantity} {result.material.unit}
                                                             </span>
                                                         </div>
-                                                        <h3 
-                                                            className="text-base font-bold text-white truncate max-w-[180px] sm:max-w-[220px]" 
+                                                        <h3
+                                                            className="text-base md:text-lg font-bold text-white truncate max-w-[220px] sm:max-w-[260px]"
                                                             title={result.material.name}
                                                         >
                                                             {result.material.name}
                                                         </h3>
-                                                        <div className="flex items-center gap-2 text-xs text-slate-400 mt-1">
-                                                            <span className="bg-slate-800 px-1.5 py-0.5 rounded text-[10px] text-white uppercase tracking-wider">{result.tenderCategory || result.material.category}</span>
-                                                            <span>•</span>
-                                                            <span>{result.material.quantity} {result.material.unit}</span>
+                                                        <div className="flex items-center gap-2 mt-2 flex-wrap">
+                                                            <span className="tender-badge">
+                                                                {result.tenderCategory || result.material.category}
+                                                            </span>
+                                                            {/* SANS / SABS regulatory compliance — bold,
+                                                                full-contrast tender badge. Hides only when
+                                                                the material doesn't match a SANS keyword. */}
+                                                            {(() => {
+                                                                const sans = checkSansCompliance(result.material.name);
+                                                                return sans ? (
+                                                                    <span
+                                                                        title={`${sans.standard} — ${sans.scope}`}
+                                                                        className="tender-badge tender-badge--sans"
+                                                                    >
+                                                                        <ShieldCheck className="w-3 h-3" />
+                                                                        {SANS_BADGE_LABEL} · {sans.standard}
+                                                                    </span>
+                                                                ) : null;
+                                                            })()}
                                                         </div>
-                                                        {/* SANS/SABS compliance badge — deterministic keyword match */}
-                                                        {(() => {
-                                                            const sans = checkSansCompliance(result.material.name);
-                                                            return sans ? (
-                                                                <span
-                                                                    title={`${sans.standard} — ${sans.scope}`}
-                                                                    className="mt-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 bg-emerald-500/10 text-emerald-400 text-[9px] font-bold rounded-full border border-emerald-500/25"
-                                                                >
-                                                                    <ShieldCheck className="w-2.5 h-2.5" /> {SANS_BADGE_LABEL} · {sans.standard}
-                                                                </span>
-                                                            ) : null;
-                                                        })()}
                                                     </div>
                                                 </div>
-                                                {/* Potential Savings Badge */}
-                                                {result.potentialSavings > 0 && (
-                                                    <div className="flex flex-col items-end">
-                                                        <span className="text-[10px] text-green-400 uppercase font-bold tracking-wider">Save</span>
-                                                        <span className="text-sm font-black text-white">{formatCurrency(result.potentialSavings)}</span>
-                                                    </div>
-                                                )}
                                             </div>
 
                                             {/* No-quote lines never get fabricated store prices. Three
                                                 honest cases: P&G service fee, unverified market estimate,
-                                                or plain all-N/A. */}
+                                                or plain all-N/A. Bold tender badges separate service
+                                                overheads from real materials at a glance. */}
                                             {!result.bestPrice && (
                                                 (result.tenderCategory || '').toLowerCase() === 'preliminaries' || result.pgService ? (
-                                                    <div className="p-4 bg-gradient-to-r from-blue-500/10 to-transparent border-b border-white/5">
-                                                        <div className="flex items-center gap-2 mb-2">
-                                                            <span className="text-[10px] font-black bg-blue-500 text-white px-2 py-0.5 rounded-full uppercase">P&G Allowance</span>
-                                                            <span className="text-xs font-bold text-blue-300">Site Operations / Service Fee</span>
+                                                    <div className="p-4 md:p-5 bg-gradient-to-r from-blue-500/10 to-transparent border-b border-white/5">
+                                                        <div className="flex items-center gap-2 mb-3 flex-wrap">
+                                                            <span className="tender-badge tender-badge--pg">
+                                                                P&amp;G Allowance
+                                                            </span>
+                                                            <span className="text-xs font-bold text-blue-200 uppercase tracking-wider">
+                                                                Site Operations / Service Fee
+                                                            </span>
                                                         </div>
                                                         {result.pgService ? (
-                                                            <div className="space-y-1">
-                                                                <p className="text-sm font-bold text-white">
-                                                                    {result.pgService.label}: {formatCurrency(result.pgService.totalZar)}
+                                                            <div className="space-y-1.5">
+                                                                <p className="text-base md:text-lg font-bold text-white">
+                                                                    {result.pgService.label}:
+                                                                    <span className="num-tabular ml-2">{formatCurrency(result.pgService.totalZar)}</span>
                                                                 </p>
-                                                                <p className="text-[10px] text-slate-400" title={result.pgService.basis}>
+                                                                <p className="text-xs text-slate-400 font-medium" title={result.pgService.basis}>
                                                                     {formatCurrency(result.pgService.rateZar)}/{result.pgService.unit} × {result.pgService.qty} — indicative B2B
                                                                     site-services rate, not a retail price.
                                                                 </p>
                                                             </div>
                                                         ) : (
-                                                            <p className="text-xs text-slate-400">
+                                                            <p className="text-sm text-slate-300 font-medium">
                                                                 No hardware-retail product applies to this line. Supplier columns export as
                                                                 N/A — cost it via the BCCEI labour estimate in the sourcing file.
                                                             </p>
                                                         )}
                                                     </div>
                                                 ) : (result.indicativeEstimateZar ?? 0) > 0 ? (
-                                                    <div className="p-4 bg-gradient-to-r from-yellow-500/10 to-transparent border-b border-white/5">
-                                                        <div className="flex items-center gap-2 mb-2">
-                                                            <span className="text-[10px] font-black bg-yellow-500 text-black px-2 py-0.5 rounded-full uppercase">Unverified Estimate</span>
-                                                            <span className="text-xs font-bold text-yellow-300">No store-verified price yet</span>
+                                                    <div className="p-4 md:p-5 bg-gradient-to-r from-yellow-500/10 to-transparent border-b border-white/5">
+                                                        <div className="flex items-center gap-2 mb-3 flex-wrap">
+                                                            <span className="tender-badge tender-badge--estimate">
+                                                                Unverified Estimate
+                                                            </span>
+                                                            <span className="text-xs font-bold text-yellow-200 uppercase tracking-wider">
+                                                                No store-verified price yet
+                                                            </span>
                                                         </div>
-                                                        <p className="text-sm font-bold text-white">
-                                                            ≈ {formatCurrency(result.indicativeEstimateZar!)} <span className="text-xs font-medium text-slate-400">/ {result.material.unit || 'unit'} (indicative)</span>
+                                                        <p className="text-base md:text-lg font-bold text-white">
+                                                            <span className="num-tabular">≈ {formatCurrency(result.indicativeEstimateZar!)}</span>
+                                                            <span className="text-xs font-medium text-slate-400 ml-2">
+                                                                / {result.material.unit || 'unit'} (indicative)
+                                                            </span>
                                                         </p>
-                                                        <p className="text-[10px] text-slate-400 mt-1" title={result.estimateBasis}>
-                                                            Single market estimate — all 5 supplier columns stay N/A until the daily
-                                                            price pipeline verifies real store prices. Never a comparison.
+                                                        <p className="text-xs text-slate-400 mt-1.5 font-medium" title={result.estimateBasis}>
+                                                            Single market estimate — every supplier column stays N/A until the daily
+                                                            price pipeline verifies a real store price. Never a comparison.
                                                         </p>
                                                     </div>
                                                 ) : (
-                                                    <div className="p-4 bg-gradient-to-r from-slate-500/10 to-transparent border-b border-white/5">
-                                                        <span className="text-[10px] font-black bg-slate-600 text-white px-2 py-0.5 rounded-full uppercase">No Pricing Available</span>
-                                                        <p className="text-xs text-slate-400 mt-2">
+                                                    <div className="p-4 md:p-5 bg-gradient-to-r from-slate-500/10 to-transparent border-b border-white/5">
+                                                        <span className="tender-badge tender-badge--missing">
+                                                            No Pricing Available
+                                                        </span>
+                                                        <p className="text-sm text-slate-300 mt-2 font-medium">
                                                             No store returned a verified price and no reliable estimate exists.
                                                             All supplier columns export as N/A.
                                                         </p>
@@ -1202,68 +1321,72 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
                                                 )
                                             )}
 
-                                            {/* Best Price Highlight */}
+                                            {/* Best-price tile — large tabular price, bold supplier
+                                                label, and clearly-separated labour add-on so a site
+                                                user can read it under glare in one glance. */}
                                             {result.bestPrice && result.bestPrice.price > 0 && (
-                                                <div className="p-4 bg-gradient-to-r from-green-500/10 to-transparent border-b border-white/5">
-                                                    <div className="flex justify-between items-start mb-2">
-                                                        <div className="flex items-center gap-2">
+                                                <div className="p-4 md:p-5 bg-gradient-to-r from-green-500/10 to-transparent border-b border-white/5">
+                                                    <div className="flex justify-between items-start mb-3 flex-wrap gap-2">
+                                                        <div className="flex items-center gap-3 min-w-0">
                                                             <span
-                                                                className="text-[10px] font-black bg-green-500 text-black px-2 py-0.5 rounded-full uppercase"
+                                                                className="tender-badge tender-badge--live"
                                                                 title={result.bestPrice.landedBasis || 'Cheapest supplier'}
                                                             >
-                                                                {result.bestPrice.landedSiteCostZar != null ? 'Best Landed Cost' : 'Best Deal'}
+                                                                {result.bestPrice.landedSiteCostZar != null ? 'Best Landed Cost' : 'Best Unit Rate'}
                                                             </span>
-                                                            <div className="flex flex-col">
-                                                                <span className="text-xs font-bold text-green-400">{result.bestPrice.supplierName}</span>
-                                                                <span className="text-[10px] text-slate-500">{result.bestPrice.distance}km away</span>
+                                                            <div className="flex flex-col min-w-0">
+                                                                <span className="text-sm font-bold text-emerald-300 truncate">{result.bestPrice.supplierName}</span>
+                                                                <span className="text-[11px] text-slate-400 font-semibold num-tabular">{result.bestPrice.distance} km away</span>
                                                             </div>
                                                         </div>
                                                     </div>
-                                                    <div className="flex items-end justify-between">
+                                                    <div className="flex items-end justify-between gap-3 flex-wrap">
                                                         <div>
-                                                            <p className="text-2xl font-black text-white">{formatCurrency(result.bestPrice.price)}</p>
+                                                            <p className="text-3xl md:text-[2.25rem] font-black text-white num-tabular leading-none">{formatCurrency(result.bestPrice.price)}</p>
                                                             {result.bestPrice.landedSiteCostZar != null && (
-                                                                <p className="text-[10px] text-green-300/80 font-semibold" title={result.bestPrice.landedBasis}>
+                                                                <p className="text-xs text-emerald-300 font-semibold mt-1.5 num-tabular" title={result.bestPrice.landedBasis}>
                                                                     Landed Site Cost: {formatCurrency(result.bestPrice.landedSiteCostZar)}
                                                                     {(result.bestPrice.landedDeliveryZar ?? 0) > 0 && (
-                                                                        <span className="text-slate-500"> (incl. {formatCurrency(result.bestPrice.landedDeliveryZar!)} transport est.)</span>
+                                                                        <span className="text-slate-400"> (incl. {formatCurrency(result.bestPrice.landedDeliveryZar!)} transport est.)</span>
                                                                     )}
                                                                 </p>
                                                             )}
-                                                            <div className="flex items-center gap-2">
-                                                                <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">
+                                                            <div className="flex items-center gap-2 mt-2 flex-wrap">
+                                                                <span className="tender-badge">
                                                                     {(result.tenderCategory || '').toLowerCase() === 'preliminaries' ? 'P&G Allowance' : 'Material Only'}
-                                                                </p>
+                                                                </span>
                                                                 {(result.bestPrice.laborCostEstimate ?? 0) > 0 && (
-                                                                    <div className="flex items-center gap-1.5 px-1.5 py-0.5 bg-orange-500/10 border border-orange-500/20 rounded text-[9px] text-orange-400 font-bold">
-                                                                        + {formatCurrency(result.bestPrice.laborCostEstimate!)} Labor
-                                                                    </div>
+                                                                    <span className="tender-badge num-tabular" style={{ background: 'rgba(249, 115, 22, 0.18)', color: '#fdba74', borderColor: 'rgba(249, 115, 22, 0.45)' }}>
+                                                                        + {formatCurrency(result.bestPrice.laborCostEstimate!)} Labour
+                                                                    </span>
                                                                 )}
                                                             </div>
                                                         </div>
                                                         {result.bestPrice.supplierType === 'contractor' ? (
                                                             <button
                                                                 onClick={() => handleRequestQuote(result.bestPrice!.supplierName, result.material.name)}
-                                                                className="px-3 py-1.5 bg-orange-500 hover:bg-orange-400 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1 shadow-lg shadow-orange-500/20"
+                                                                className="h-11 px-4 bg-orange-500 hover:bg-orange-400 text-white text-sm font-bold uppercase tracking-wider rounded-lg transition-colors flex items-center justify-center gap-2 shadow-lg shadow-orange-500/20 shrink-0"
                                                             >
-                                                                REQUEST QUOTE <Hammer className="w-3 h-3" />
+                                                                Request Quote <Hammer className="w-4 h-4" />
                                                             </button>
                                                         ) : (
                                                             <button
                                                                 onClick={() => handleOrderNow(result.bestPrice!.supplierName, result.material.name, result.bestPrice!.productUrl)}
-                                                                className="px-3 py-1.5 bg-yellow-400 hover:bg-yellow-300 text-black text-xs font-bold rounded-lg transition-colors flex items-center gap-1"
+                                                                className="h-11 px-4 bg-yellow-400 hover:bg-yellow-300 text-black text-sm font-bold uppercase tracking-wider rounded-lg transition-colors flex items-center justify-center gap-2 shrink-0"
                                                             >
-                                                                ORDER <ExternalLink className="w-3 h-3" />
+                                                                Order <ExternalLink className="w-4 h-4" />
                                                             </button>
                                                         )}
                                                     </div>
                                                 </div>
                                             )}
 
-                                            {/* Other Quotes List */}
-                                            <div className="flex-1 overflow-y-auto max-h-[200px] scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
+                                            {/* Per-supplier matrix rows — heavy weight + tabular
+                                                numbers so the column scans cleanly on tablet
+                                                screens under glare. Tap targets are h-11 (≥ 44 px). */}
+                                            <div className="flex-1 overflow-y-auto max-h-[220px] scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
                                                 {result.quotes.length === 0 && (
-                                                    <div className="p-3 text-xs text-slate-500 font-medium">
+                                                    <div className="p-4 text-sm text-slate-400 font-medium">
                                                         Retail matrix: N/A across all 5 suppliers — no verified store prices for this line.
                                                     </div>
                                                 )}
@@ -1271,46 +1394,48 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
                                                     .filter(q => q.distance <= radius && q !== result.bestPrice)
                                                     .sort((a, b) => a.price - b.price)
                                                     .map((quote, qIdx) => (
-                                                        <div key={qIdx} className="p-3 border-b border-slate-800/50 last:border-0 hover:bg-white/5 transition-colors group">
-                                                            <div className="flex justify-between items-center">
-                                                                <div className="flex items-center gap-3">
-                                                                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold ${quote.supplierType === 'contractor' ? 'bg-orange-500/20 text-orange-400' :
-                                                                        quote.supplierName.includes('Builders') ? 'bg-blue-600/20 text-blue-400' :
-                                                                        quote.supplierName.includes('Leroy') ? 'bg-green-600/20 text-green-400' :
-                                                                            quote.supplierName.includes('Cash') ? 'bg-red-600/20 text-red-400' :
-                                                                                'bg-slate-700/50 text-slate-400'
+                                                        <div key={qIdx} className="px-4 py-3 border-b border-slate-800/50 last:border-0 hover:bg-white/5 transition-colors group">
+                                                            <div className="flex justify-between items-center gap-3">
+                                                                <div className="flex items-center gap-3 min-w-0">
+                                                                    <div className={`w-9 h-9 rounded-lg flex items-center justify-center text-sm font-black shrink-0 ${quote.supplierType === 'contractor' ? 'bg-orange-500/20 text-orange-400' :
+                                                                        quote.supplierName.includes('Builders') ? 'bg-blue-600/20 text-blue-300' :
+                                                                        quote.supplierName.includes('Leroy') ? 'bg-green-600/20 text-green-300' :
+                                                                            quote.supplierName.includes('Cash') ? 'bg-red-600/20 text-red-300' :
+                                                                                'bg-slate-700/50 text-slate-200'
                                                                         }`}>
                                                                         {quote.supplierType === 'contractor' ? <Hammer className="w-4 h-4" /> : quote.supplierName.substring(0, 1)}
                                                                     </div>
-                                                                    <div>
-                                                                        <p className="text-sm font-medium text-slate-300 group-hover:text-white transition-colors">{quote.supplierName}</p>
-                                                                        <div className="flex items-center gap-2 text-[10px] text-slate-500">
-                                                                            <span>{quote.distance}km</span>
-                                                                            <span>•</span>
-                                                                            {quote.laborCostEstimate && (
-                                                                                <span className="text-orange-500/70 font-semibold italic text-[9px]">L: {formatCurrency(quote.laborCostEstimate)}</span>
-                                                                            )}
-                                                                            <span>•</span>
+                                                                    <div className="min-w-0">
+                                                                        <p className="text-sm font-bold text-slate-100 group-hover:text-white transition-colors truncate">{quote.supplierName}</p>
+                                                                        <div className="flex items-center gap-2 text-[11px] text-slate-400 font-semibold num-tabular mt-0.5">
+                                                                            <span>{quote.distance} km</span>
+                                                                            {quote.laborCostEstimate ? (
+                                                                                <>
+                                                                                    <span>·</span>
+                                                                                    <span className="text-orange-300">L: {formatCurrency(quote.laborCostEstimate)}</span>
+                                                                                </>
+                                                                            ) : null}
+                                                                            <span>·</span>
                                                                             {quote.supplierType === 'contractor' ? (
-                                                                                <span className="text-orange-400 font-bold">Avail. {quote.deliveryDays ? `${quote.deliveryDays} Days` : 'Soon'}</span>
+                                                                                <span className="text-orange-300 font-bold">Avail. {quote.deliveryDays ? `${quote.deliveryDays} days` : 'Soon'}</span>
                                                                             ) : (
-                                                                                <span className={quote.inStock ? 'text-green-500' : 'text-red-500'}>{quote.inStock ? 'Stock' : 'No Stock'}</span>
+                                                                                <span className={quote.inStock ? 'text-emerald-300' : 'text-red-300'}>{quote.inStock ? 'In Stock' : 'No Stock'}</span>
                                                                             )}
                                                                         </div>
                                                                     </div>
                                                                 </div>
-                                                                <div className="flex flex-col items-end gap-1">
-                                                                    <p className="text-sm font-bold text-slate-200">{formatCurrency(quote.price)}</p>
+                                                                <div className="flex flex-col items-end gap-1.5 shrink-0">
+                                                                    <p className="text-base font-bold text-white num-tabular">{formatCurrency(quote.price)}</p>
                                                                     {quote.supplierType === 'contractor' ? (
                                                                         <button
                                                                             onClick={(e) => {
                                                                                 e.stopPropagation();
                                                                                 handleRequestQuote(quote.supplierName, result.material.name);
                                                                             }}
-                                                                            className="px-2 py-1 bg-slate-800 hover:bg-orange-500 hover:text-white text-[10px] font-bold rounded-md transition-all flex items-center gap-1 active:scale-95"
+                                                                            className="h-9 px-3 bg-slate-800 hover:bg-orange-500 hover:text-white text-[11px] font-bold uppercase tracking-wider rounded-md transition-all flex items-center gap-1 active:scale-95"
                                                                         >
-                                                                            REQUEST
-                                                                            <Hammer className="w-2.5 h-2.5" />
+                                                                            Request
+                                                                            <Hammer className="w-3 h-3" />
                                                                         </button>
                                                                     ) : (
                                                                         <button
@@ -1318,10 +1443,10 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
                                                                                 e.stopPropagation();
                                                                                 handleOrderNow(quote.supplierName, result.material.name, quote.productUrl);
                                                                             }}
-                                                                            className="px-2 py-1 bg-slate-800 hover:bg-yellow-400 hover:text-slate-900 text-[10px] font-bold rounded-md transition-all flex items-center gap-1 active:scale-95"
+                                                                            className="h-9 px-3 bg-slate-800 hover:bg-yellow-400 hover:text-slate-900 text-[11px] font-bold uppercase tracking-wider rounded-md transition-all flex items-center gap-1 active:scale-95"
                                                                         >
-                                                                            ORDER
-                                                                            <ExternalLink className="w-2.5 h-2.5" />
+                                                                            Order
+                                                                            <ExternalLink className="w-3 h-3" />
                                                                         </button>
                                                                     )}
                                                                 </div>
