@@ -116,3 +116,124 @@ export function logMatrixNa(store: RetailStore, reason: RetailNaReason, query: s
     JSON.stringify({ event: 'matrix.store_na', store, reason, query }),
   );
 }
+
+// ── Zero-fabrication guard ───────────────────────────────────────────────────
+//
+// The retailer-column data integrity contract:
+//
+//   "If a web scrape times out, a branch query returns empty, or the warm
+//    cache misses, the engine must NEVER fill the affected store column
+//    with a placeholder mathematical average, mirror another chain's
+//    pricing distribution, or fall back to a global mid-market figure.
+//    The cell must natively evaluate to null / 'N/A' in both the database
+//    tier and the exported spreadsheet."
+//
+// The defensive surface is built around two helpers:
+//   1. `enforceNoFabrication` — actively downgrades any "ok" cell whose
+//      source isn't a verified per-store scrape (live or cached) to N/A.
+//      Use at every export boundary. Caller opts into estimate retention
+//      with `{ allowEstimates: true }` — that flag is the SINGLE legal
+//      bypass and is reserved for the explicit demo mode.
+//   2. `detectMirrorAnomaly` — telemetry that fires when two stores
+//      report identical priceZar values, the signature of the historical
+//      "Cashbuild always wins" bias. Never throws — logs only — but pins
+//      a regression in CI logs the moment it appears.
+
+/** Sources that represent VERIFIED per-store data (real shelf prices). */
+export const SCRAPED_QUOTE_SOURCES = ['live-scrape', 'cached-scrape'] as const;
+
+/** A quote that, by source, was independently observed at that store. */
+export function isScrapedQuote(q: RetailQuote): boolean {
+  return (
+    q.status === 'ok' &&
+    q.priceZar != null &&
+    q.priceZar > 0 &&
+    !!q.source &&
+    (SCRAPED_QUOTE_SOURCES as readonly string[]).includes(q.source)
+  );
+}
+
+export interface EnforceNoFabricationOptions {
+  /**
+   * When true, estimate-sourced quotes (`market-knowledge`,
+   * `ai-batch-estimate`) are left intact. This is the SOLE legal bypass
+   * and is reserved for the explicit demo mode (`DEMO_ESTIMATED_PRICES`).
+   * Production code paths must omit this flag.
+   */
+  allowEstimates?: boolean;
+  /** Query string for the telemetry log when a cell is downgraded. */
+  query?: string;
+}
+
+/**
+ * Return a copy of `matrix` with any non-scraped "ok" cell downgraded to
+ * an honest N/A. The cell records the original source so the audit trail
+ * survives the downgrade — the price field, however, is wiped.
+ *
+ * This is the absolute code guard against the "fill missing cells with
+ * a placeholder spread" anti-pattern. Once a matrix has been through this
+ * function, every numeric cell is store-verified data.
+ */
+export function enforceNoFabrication(
+  matrix: RetailMatrix,
+  opts: EnforceNoFabricationOptions = {},
+): RetailMatrix {
+  if (opts.allowEstimates) return matrix;
+
+  const sanitised = { ...matrix } as RetailMatrix;
+  for (const store of RETAIL_STORES) {
+    const q = sanitised[store];
+    if (q.status !== 'ok') continue;
+    if (isScrapedQuote(q)) continue;
+    sanitised[store] = {
+      store,
+      storeName: q.storeName,
+      priceZar: null,
+      status: 'N/A',
+      reason: 'not_found',
+      source: q.source,
+    };
+    logMatrixNa(store, 'not_found', opts.query ?? '<fabrication-stripped>');
+  }
+  return sanitised;
+}
+
+/**
+ * Telemetry: log any two stores reporting identical priceZar to the cent.
+ * Two identical numbers across independent stores is the cross-store-mirror
+ * signature that the original "pricePosition" bias produced. Genuine
+ * coincidences happen, so this never throws — but a burst of them in
+ * production logs is a regression signal.
+ */
+export function detectMirrorAnomaly(matrix: RetailMatrix, query?: string): void {
+  const byCents = new Map<number, RetailStore[]>();
+  for (const store of RETAIL_STORES) {
+    const q = matrix[store];
+    if (q.status !== 'ok' || q.priceZar == null || q.priceZar <= 0) continue;
+    const cents = Math.round(q.priceZar * 100);
+    const stores = byCents.get(cents) ?? [];
+    stores.push(store);
+    byCents.set(cents, stores);
+  }
+  for (const [cents, stores] of byCents) {
+    if (stores.length < 2) continue;
+    console.warn(
+      JSON.stringify({
+        event: 'matrix.cross_store_mirror',
+        priceZar: cents / 100,
+        stores,
+        query: query ?? '',
+      }),
+    );
+  }
+}
+
+/** Ergonomic compound: enforce + mirror-detect in one call. */
+export function finaliseMatrix(
+  matrix: RetailMatrix,
+  opts: EnforceNoFabricationOptions = {},
+): RetailMatrix {
+  const out = enforceNoFabrication(matrix, opts);
+  detectMirrorAnomaly(out, opts.query);
+  return out;
+}
