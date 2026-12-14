@@ -4,9 +4,8 @@
  * Accepts an array of materials (from BoQ upload) and returns
  * price comparisons for all of them in a single response.
  *
- * Uses batch-price-resolver.ts which resolves prices via:
- * 1. Market knowledge (instant, no API call) for known categories
- * 2. A single batched AI call for unknown materials
+ * Uses batch-price-resolver.ts. No AI call prices anything: lines without
+ * a real price come back N/A (awaiting a supplier quote).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -18,8 +17,8 @@ import { resolveBatchPrices, type BatchResolveResult } from '@/lib/batch-price-r
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
-    // Batch resolution fans out to live scrapes and a batched AI call —
-    // both privileged. Verified callers only, keyed by user for the limiter.
+    // Batch resolution reads the price store — verified callers only,
+    // keyed by user for the limiter.
     const auth = await requireUser();
     if (!auth.ok) return auth.response;
 
@@ -57,8 +56,8 @@ export async function POST(req: NextRequest) {
         );
 
         console.log(
-            `✅ Batch complete: ${result.stats.knowledgeMatched} knowledge, ` +
-            `${result.stats.aiEstimated} AI, ${result.stats.failed} failed`
+            `✅ Batch complete: ${result.stats.cached} cached, ` +
+            `${result.stats.knowledgeMatched} knowledge, ${result.stats.failed} N/A`
         );
 
         return NextResponse.json({

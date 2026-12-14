@@ -513,7 +513,6 @@ describe('resolveBatchPrices — Preliminaries rows get a null retail matrix', (
         expect(r.pgService!.basis).toContain('B2B site-services rate');
 
         expect(stats.nonRetail).toBe(1);
-        expect(stats.aiEstimated).toBe(0);
     });
 
     it('PRODUCTION mode (DEMO_ESTIMATED_PRICES=false): single indicative estimate, NO fabricated spread', async () => {

@@ -351,10 +351,10 @@ async function quotesFromPriceCache(
 // real exists, the response carries ONE labelled mid-market figure and the
 // store columns stay N/A.
 
-async function generateIndicativeEstimate(
+function generateIndicativeEstimate(
     query: ParsedQuery,
     knowledge: ProductKnowledge | null,
-): Promise<{ priceZar: number; basis: string } | null> {
+): { priceZar: number; basis: string } | null {
     // Knowledge base midpoint first — deterministic, no AI call needed.
     if (knowledge) {
         const [minBase, maxBase] = knowledge.priceRange;
@@ -374,35 +374,15 @@ async function generateIndicativeEstimate(
         };
     }
 
-    // Otherwise one AI mid-market figure — explicitly NOT per-store.
-    const prompt = `You are a South African building materials pricing expert.
-The user is searching for: "${query.originalQuery}"
-
-Estimate ONE typical mid-market retail price in ZAR (2024-2026 SA hardware
-retail). Do NOT invent per-store price differences.
-
-Return JSON: { "typicalPrice": 95.00 }
-If you cannot price this item reliably, return { "typicalPrice": null }.`;
-
-    try {
-        const raw = await callAI(prompt);
-        const parsed = JSON.parse(raw);
-        const price = typeof parsed.typicalPrice === 'number' && parsed.typicalPrice > 0
-            ? Math.round(parsed.typicalPrice * 100) / 100
-            : null;
-        if (price == null) return null;
-        return { priceZar: price, basis: 'Single AI mid-market estimate; not store-verified.' };
-    } catch (err) {
-        console.error('Indicative estimate failed:', err);
-        return null;
-    }
+    // Law 1: an LLM is never asked for a price. No knowledge hit → no figure.
+    return null;
 }
 
 // ── MAIN ROUTE ───────────────────────────────────────────────────────────
 
 export async function GET(request: Request) {
-    // Fans out live scrapes across all 5 stores and may pay for an AI
-    // indicative estimate. Verified callers only, on the tighter scraping band.
+    // Fans out live scrapes across all 5 stores and pays for AI extraction.
+    // Verified callers only, on the tighter scraping band.
     const auth = await requireUser();
     if (!auth.ok) return auth.response;
 
@@ -498,7 +478,7 @@ export async function GET(request: Request) {
     let indicativeEstimate: { priceZar: number; basis: string } | null = null;
     if (allQuotes.length === 0) {
         console.log('⚠️ No verified prices (live or cached). Returning single indicative estimate.');
-        indicativeEstimate = await generateIndicativeEstimate(query, knowledge ?? null);
+        indicativeEstimate = generateIndicativeEstimate(query, knowledge ?? null);
         marketInsight = indicativeEstimate
             ? 'No store-verified prices yet for this item. The figure shown is a single indicative market estimate — supplier columns stay N/A until the daily price pipeline verifies them.'
             : 'No store-verified prices found for this item, and no reliable estimate is available. Try a more specific product name.';

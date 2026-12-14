@@ -1,12 +1,12 @@
 /**
  * Batch Price Resolver
  *
- * Resolves prices for a batch of materials efficiently:
- * 1. Matches materials against sa-market-knowledge (instant, no API call)
- * 2. Batches unknown materials into a single AI call
+ * Resolves prices for a batch of materials:
+ * 1. Real per-store prices from the warm price_cache.
+ * 2. Matches materials against sa-market-knowledge (instant, no API call).
+ * 3. Anything else stays N/A (awaiting a supplier quote).
  *
- * This replaces the old pattern of firing N parallel API calls
- * (one per material), which caused rate-limiting for large BoQs.
+ * Law 1: no LLM is ever asked for a price here.
  */
 
 import { Material } from '@/types';
@@ -15,11 +15,8 @@ import {
     SA_STORES,
     type ProductKnowledge,
 } from '@/data/sa-market-knowledge';
-import { groqClient, isGroqConfigured } from '@/lib/groq';
-import { getDeepseekClient, checkDeepseekConfigured } from '@/lib/deepseek';
 import {
     generateSearchString,
-    normalizeMaterialName,
     shouldBypassRetailPricing,
 } from '@/lib/boq-engine';
 import {
@@ -58,85 +55,6 @@ function resolveTenderCategory(material: Material): BoqCategory {
     if (fromDescription.confidence !== 'low') return fromDescription.category;
     return mapLegacyToTenderCategory(material.category || 'other');
 }
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
-
-// ── Cache Settings ───────────────────────────────────────────────────────────
-
-interface CachedBatchResult {
-    /** Single indicative mid-market estimate (ZAR) — never a per-store spread. */
-    estimateZar: number;
-    laborEstimate: number;
-    timestamp: number;
-}
-
-const AI_RESOLVED_CACHE = new Map<string, CachedBatchResult>();
-const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
-
-/**
- * Where the warm AI-estimate cache is persisted between invocations.
- *
- * This previously wrote into `.next/cache`, i.e. the BUILD OUTPUT directory.
- * Two problems: it treated a build artifact as a runtime data store (so a
- * rebuild or `.next` clean silently wiped it), and on Vercel/Lambda the
- * deployment filesystem is read-only, so every write threw and was swallowed
- * by the catch below — the cache never persisted in production at all.
- *
- * `os.tmpdir()` is the one writable location on those platforms (/tmp), and is
- * the correct home for regenerable scratch data. It is per-instance and
- * ephemeral, which matches what this cache actually is: a best-effort warm
- * start, never a source of truth.
- */
-const cacheDir = path.join(os.tmpdir(), 'buildcompare-cache');
-const cacheFilePath = path.join(cacheDir, 'ai-prices-cache.json');
-
-function loadCacheFromFile() {
-    try {
-        if (fs.existsSync(cacheFilePath)) {
-            const data = fs.readFileSync(cacheFilePath, 'utf8');
-            const parsed = JSON.parse(data);
-            if (typeof parsed === 'object' && parsed !== null) {
-                const now = Date.now();
-                for (const [key, val] of Object.entries(parsed)) {
-                    const cachedVal = val as CachedBatchResult;
-                    // Entries from the old format carried per-store quote
-                    // arrays (fabricated spreads) — drop them on sight.
-                    if (
-                        typeof cachedVal.estimateZar === 'number' &&
-                        cachedVal.estimateZar > 0 &&
-                        now - cachedVal.timestamp < CACHE_TTL_MS
-                    ) {
-                        AI_RESOLVED_CACHE.set(key, cachedVal);
-                    }
-                }
-                console.log(`💾 Loaded ${AI_RESOLVED_CACHE.size} cached AI estimates from file.`);
-            }
-        }
-    } catch (err: any) {
-        console.warn('Failed to load AI prices cache from file:', err.message);
-    }
-}
-
-function saveCacheToFile() {
-    try {
-        fs.mkdirSync(cacheDir, { recursive: true });
-        const obj: Record<string, CachedBatchResult> = {};
-        const now = Date.now();
-        for (const [key, val] of AI_RESOLVED_CACHE.entries()) {
-            if (now - val.timestamp < CACHE_TTL_MS) {
-                obj[key] = val;
-            }
-        }
-        fs.writeFileSync(cacheFilePath, JSON.stringify(obj, null, 2), 'utf8');
-    } catch (err: any) {
-        console.warn('Failed to save AI prices cache to file:', err.message);
-    }
-}
-
-// Load cache initially
-loadCacheFromFile();
-
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export interface BatchPriceResult {
@@ -145,7 +63,7 @@ export interface BatchPriceResult {
     bestPrice: BatchQuote | null;
     averagePrice: number;
     potentialSavings: number;
-    source: 'cached-scrape' | 'market-knowledge' | 'ai-batch-estimate' | 'no-retail-pricing';
+    source: 'cached-scrape' | 'market-knowledge' | 'awaiting-quote' | 'no-retail-pricing';
     laborEstimate: number;
     /**
      * Canonical 5-supplier matrix — same data as `quotes` but keyed by
@@ -200,7 +118,6 @@ export interface BatchResolveResult {
     stats: {
         total: number;
         knowledgeMatched: number;
-        aiEstimated: number;
         failed: number;
         /** Preliminaries / structural lines deliberately not retail-priced. */
         nonRetail: number;
@@ -281,7 +198,7 @@ function applyIntegrityGuard(
 
 function buildMatrixFromQuotes(
     quotes: BatchQuote[],
-    source: 'market-knowledge' | 'ai-batch-estimate' | 'live-scrape',
+    source: 'market-knowledge' | 'live-scrape',
     query: string,
 ): RetailMatrix {
     const matrix = blankMatrix('not_found');
@@ -496,7 +413,7 @@ function buildEstimatedQuotes(
 function buildEstimatedResult(
     material: Material,
     baseEstimate: number,
-    source: 'market-knowledge' | 'ai-batch-estimate',
+    source: 'market-knowledge',
     labour: number,
     estimateBasis: string,
 ): BatchPriceResult {
@@ -594,162 +511,6 @@ function resolveFromKnowledge(
     };
 }
 
-// ── AI Batch Estimate (single API call for unknowns) ─────────────────────────
-
-/**
- * One indicative mid-market estimate per unknown item — the AI is no longer
- * asked to invent a 5-store comparison (LLM store spreads were fabricated
- * data wearing a price tag). Store columns stay N/A; the estimate is
- * labelled and excluded from "Cheapest Supplier" logic everywhere.
- */
-async function batchAIEstimate(materials: Material[]): Promise<Map<string, BatchPriceResult>> {
-    const results = new Map<string, BatchPriceResult>();
-    if (materials.length === 0) return results;
-
-    // Build the batch prompt — pre-normalise each query so the LLM
-    // sees the same canonical text the scraper sees (consistent matching).
-    const itemList = materials
-        .map((m, i) => `${i + 1}. "${scrapeQueryFor(m)}" (qty: ${m.quantity} ${m.unit})`)
-        .join('\n');
-
-    const prompt = `You are a South African building materials pricing expert.
-For each item below, estimate ONE typical mid-market retail price in ZAR
-(2024-2026 SA hardware retail). Do NOT invent per-store price differences.
-
-Items to price:
-${itemList}
-
-Return JSON:
-{
-  "estimates": [
-    {
-      "itemIndex": 1,
-      "product": "Standardized product name",
-      "typicalPrice": 95.00,
-      "laborEstimate": 25.00
-    }
-  ]
-}
-
-CRITICAL:
-- typicalPrice = a single realistic mid-market ZAR float per unit.
-- laborEstimate = estimated installation labor cost per unit in ZAR.
-- If you cannot price an item reliably, OMIT it from "estimates".
-- Return ONLY valid JSON. No markdown.`;
-
-    let rawContent: string | null = null;
-    let usedModel = '';
-
-    // Step 1: Try DeepSeek first (Primary)
-    if (checkDeepseekConfigured()) {
-        try {
-            console.log('Attempting batch AI estimate via DeepSeek (Primary)...');
-            const client = getDeepseekClient();
-            const res = await client.chat.completions.create({
-                messages: [{ role: 'system', content: prompt }],
-                model: 'deepseek-chat',
-                temperature: 0.1,
-                response_format: { type: 'json_object' },
-            });
-            rawContent = res.choices[0]?.message?.content || null;
-            usedModel = 'deepseek';
-        } catch (err: any) {
-            console.warn('DeepSeek batch estimate failed, falling back to Groq:', err.message);
-        }
-    }
-
-    // Step 2: Try Groq if DeepSeek failed or was not configured (Secondary/Fallback)
-    if (!rawContent && isGroqConfigured) {
-        try {
-            console.log('Attempting batch AI estimate via Groq (Secondary)...');
-            const res = await groqClient.chat.completions.create({
-                messages: [{ role: 'system', content: prompt }],
-                model: 'llama-3.3-70b-versatile',
-                temperature: 0.1,
-                response_format: { type: 'json_object' },
-            });
-            rawContent = res.choices[0]?.message?.content || null;
-            usedModel = 'groq';
-        } catch (err: any) {
-            console.error('Groq fallback batch estimate failed:', err.message);
-        }
-    }
-
-    if (!rawContent) {
-        console.warn('Both Groq and DeepSeek AI estimators failed or were unconfigured.');
-        return results;
-    }
-
-    try {
-        const parsed = JSON.parse(rawContent);
-        const estimates = Array.isArray(parsed.estimates) ? parsed.estimates : [];
-
-        for (const est of estimates) {
-            const idx = (est.itemIndex || 1) - 1;
-            if (idx < 0 || idx >= materials.length) continue;
-
-            const material = materials[idx];
-            const estimate = typeof est.typicalPrice === 'number' && est.typicalPrice > 0
-                ? Math.round(est.typicalPrice * 100) / 100
-                : null;
-            if (estimate == null) continue;
-
-            const labour = typeof est.laborEstimate === 'number' ? est.laborEstimate : 0;
-
-            if (demoEstimatesEnabled()) {
-                results.set(
-                    material.id,
-                    buildEstimatedResult(
-                        material,
-                        estimate,
-                        'ai-batch-estimate',
-                        labour,
-                        `Estimated from a single AI mid-market figure (${usedModel}); ` +
-                        `per-store figures are indicative estimates, not scraped prices.`,
-                    ),
-                );
-            } else {
-                const matrix = blankMatrix('not_found');
-                for (const store of RETAIL_STORES) logMatrixNa(store, 'not_found', material.name);
-                assertSymmetric(matrix);
-
-                results.set(material.id, {
-                    material,
-                    quotes: [],
-                    bestPrice: null,
-                    averagePrice: 0,
-                    potentialSavings: 0,
-                    source: 'ai-batch-estimate',
-                    laborEstimate: labour,
-                    matrix,
-                    tenderCategory: resolveTenderCategory(material),
-                    bccei: bcceiForMaterial(material),
-                    indicativeEstimateZar: estimate,
-                    estimateBasis:
-                        `Single AI mid-market estimate (${usedModel}); not store-verified — ` +
-                        `supplier columns stay N/A until the price pipeline scrapes them.`,
-                });
-            }
-
-            // Store in cache
-            const cacheKey = normalizeMaterialName(material.name);
-            AI_RESOLVED_CACHE.set(cacheKey, {
-                estimateZar: estimate,
-                laborEstimate: labour,
-                timestamp: Date.now(),
-            });
-        }
-
-        if (estimates.length > 0) {
-            saveCacheToFile();
-        }
-    } catch (err) {
-        console.error(`Failed to parse AI batch results (source: ${usedModel}):`, err);
-    }
-
-    return results;
-}
-
 // ── Main Batch Resolver ─────────────────────────────────────────────────────
 
 export async function resolveBatchPrices(
@@ -764,7 +525,6 @@ export async function resolveBatchPrices(
     const knowledgeResults: BatchPriceResult[] = [];
     const nonRetailResults = new Map<string, BatchPriceResult>();
     const cachedResults = new Map<string, BatchPriceResult>();
-    const unknowns: Material[] = [];
 
     // Phase 0: Split non-retail (Preliminaries / structural) lines off — they
     // get an all-N/A matrix and are NEVER priced or sent to the estimator.
@@ -811,7 +571,7 @@ export async function resolveBatchPrices(
             console.log(`💾 price_cache served ${cachedResults.size}/${priceable.length} lines with real prices.`);
         }
     } catch (err) {
-        console.warn('price_cache lookup failed — falling back to knowledge/AI:', err);
+        console.warn('price_cache lookup failed — lines stay N/A unless matched below:', err);
     }
 
     // Phase 2: Market knowledge / in-memory AI cache for the cache-misses.
@@ -823,65 +583,9 @@ export async function resolveBatchPrices(
 
         if (knowledge) {
             knowledgeResults.push(resolveFromKnowledge(material, knowledge));
-        } else {
-            const cacheKey = normalizeMaterialName(material.name);
-            const cached = AI_RESOLVED_CACHE.get(cacheKey);
-            const now = Date.now();
-            if (cached && (now - cached.timestamp < CACHE_TTL_MS)) {
-                if (demoEstimatesEnabled()) {
-                    knowledgeResults.push(
-                        buildEstimatedResult(
-                            material,
-                            cached.estimateZar,
-                            'ai-batch-estimate',
-                            cached.laborEstimate,
-                            'Estimated from a cached AI mid-market figure; ' +
-                            'per-store figures are indicative estimates, not scraped prices.',
-                        ),
-                    );
-                } else {
-                    // Replay the cached single indicative estimate — store
-                    // columns stay N/A, exactly like a fresh AI estimate.
-                    const matrix = buildMatrixFromQuotes([], 'ai-batch-estimate', material.name);
-                    knowledgeResults.push({
-                        material,
-                        quotes: [],
-                        bestPrice: null,
-                        averagePrice: 0,
-                        potentialSavings: 0,
-                        source: 'ai-batch-estimate',
-                        laborEstimate: cached.laborEstimate,
-                        matrix,
-                        tenderCategory: resolveTenderCategory(material),
-                        bccei: bcceiForMaterial(material),
-                        indicativeEstimateZar: cached.estimateZar,
-                        estimateBasis:
-                            'Single AI mid-market estimate (cached); not store-verified — ' +
-                            'supplier columns stay N/A until the price pipeline scrapes them.',
-                    });
-                }
-            } else {
-                unknowns.push(material);
-            }
         }
-    }
-
-    // Phase 3: Batch AI estimate for unknowns (max 1 API call)
-    // Limit batch size to 30 items to stay within token limits
-    const aiResults = new Map<string, BatchPriceResult>();
-    if (unknowns.length > 0) {
-        const batches: Material[][] = [];
-        for (let i = 0; i < unknowns.length; i += 30) {
-            batches.push(unknowns.slice(i, i + 30));
-        }
-
-        const batchPromises = batches.map(batch => batchAIEstimate(batch));
-        const allBatchResults = await Promise.all(batchPromises);
-        for (const batchResults of allBatchResults) {
-            for (const [id, result] of batchResults) {
-                aiResults.set(id, result);
-            }
-        }
+        // No knowledge hit: the line stays N/A (awaiting a supplier quote).
+        // Law 1: an LLM is never asked to estimate a price.
     }
 
     // Merge results in original order
@@ -907,15 +611,12 @@ export async function resolveBatchPrices(
             continue;
         }
 
-        const aiResult = aiResults.get(material.id);
-        if (aiResult) {
-            allResults.push(aiResult);
-            continue;
-        }
-
-        // Neither matched — every column is N/A but labour still resolves.
+        // No real price: every column is N/A (awaiting a supplier quote),
+        // but labour still resolves.
         failed++;
-        const matrix = buildMatrixFromQuotes([], 'ai-batch-estimate', material.name);
+        const matrix = blankMatrix('not_found');
+        for (const store of RETAIL_STORES) logMatrixNa(store, 'not_found', material.name);
+        assertSymmetric(matrix);
         const bccei = bcceiForMaterial(material);
         allResults.push({
             material,
@@ -923,7 +624,7 @@ export async function resolveBatchPrices(
             bestPrice: null,
             averagePrice: 0,
             potentialSavings: 0,
-            source: 'ai-batch-estimate',
+            source: 'awaiting-quote',
             laborEstimate: 0,
             matrix,
             tenderCategory: resolveTenderCategory(material),
@@ -944,16 +645,12 @@ export async function resolveBatchPrices(
     );
 
     const knowledgeMatchedCount = guardedResults.filter(r => r.source === 'market-knowledge').length;
-    const aiEstimatedCount = guardedResults.filter(
-        r => r.source === 'ai-batch-estimate' && (r.indicativeEstimateZar ?? 0) > 0,
-    ).length;
 
     return {
         results: guardedResults,
         stats: {
             total: materials.length,
             knowledgeMatched: knowledgeMatchedCount,
-            aiEstimated: aiEstimatedCount,
             failed,
             nonRetail: nonRetailResults.size,
             cached: cachedResults.size,
