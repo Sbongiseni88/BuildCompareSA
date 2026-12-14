@@ -1,7 +1,7 @@
 "use client";
 
 import React from 'react';
-import { X, AlertTriangle, Trash2, LogOut, Info } from 'lucide-react';
+import { X, AlertTriangle, Trash2, Info } from 'lucide-react';
 
 export interface ConfirmDialogProps {
     isOpen: boolean;

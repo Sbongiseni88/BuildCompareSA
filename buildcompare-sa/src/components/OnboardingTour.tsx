@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
     X,
     Search,
@@ -67,6 +67,10 @@ const steps = [
 export default function OnboardingTour({ onComplete, onNavigate }: OnboardingTourProps) {
     const [currentStep, setCurrentStep] = useState(0);
     const [isExiting, setIsExiting] = useState(false);
+        // UNWIRED: setSlideDirection is called by next/prev below, but the value is
+    // never read, so the directional slide animation is never applied. Kept
+    // because the intent is clear and wiring it is a one-line className change.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const [slideDirection, setSlideDirection] = useState<'left' | 'right'>('right');
 
     const step = steps[currentStep];

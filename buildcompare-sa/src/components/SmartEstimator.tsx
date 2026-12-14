@@ -89,14 +89,6 @@ function toTitleCase(s: string): string {
     });
 }
 
-/** Returns a sanity flag for a material item based on market knowledge */
-function getSanityFlag(name: string): { flag: 'ok' | 'low' | 'warn'; note: string } {
-    const pk = findProductKnowledge(name);
-    if (!pk) return { flag: 'ok', note: '' };
-    // No price to check at BoQ generation stage — we just annotate known categories
-    return { flag: 'ok', note: `Market range: R${pk.sanityBounds.min}–R${pk.sanityBounds.max} ${pk.sanityBounds.label}` };
-}
-
 export default function SmartEstimator() {
     const { showError } = useToast();
     const [specs, setSpecs] = useState<SpecForm>({

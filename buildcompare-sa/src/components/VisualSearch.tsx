@@ -100,8 +100,16 @@ export default function VisualSearch({ onMaterialsExtracted }: VisualSearchProps
         // Route ALL uploads (Images, PDFs, Excel) to the Vercel-hosted /api/analyze endpoint
         await handleFileUpload(uploadedFile);
         return;
+    // `handleFileUpload` is declared below this callback and recreated each
+    // render; including it would rebuild this callback constantly and defeat the
+    // memoisation the useCallback exists for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [onMaterialsExtracted]);
 
+    // UNWIRED: a complete NDJSON streaming-progress handler that nothing calls.
+    // /api/boq/process streams progress events, but this component posts to
+    // /api/analyze instead, so staged progress/ETA/partial results never render.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const handleProgressEvent = (event: ProgressEvent) => {
         setProgress(event.progress);
         setStatusMessage(event.message);
