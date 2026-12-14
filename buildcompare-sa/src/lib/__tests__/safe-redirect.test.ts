@@ -13,6 +13,15 @@ describe('resolveSafeNextPath', () => {
             ['userinfo-style', '@evil.com'],
             ['javascript scheme', 'javascript:alert(1)'],
             ['encoded protocol-relative', '/%2F/evil.com'],
+            ['dot segment then //', '/.//evil.com'],
+            ['dot-dot then //', '/..//evil.com'],
+            ['segment, dot-dot, //', '/x/..//evil.com'],
+            ['real route, dot-dot, //', '/dashboard/..//evil.com'],
+            ['double dot-dot then //', '/x/../..//evil.com'],
+            ['encoded dot-dot then //', '/%2e%2e//evil.com'],
+            ['mixed encoded dot-dot then //', '/x/.%2e//evil.com'],
+            ['dot-dot then backslash', '/../\\evil.com'],
+            ['dot-dot then double backslash', '/x/..\\\\evil.com'],
         ])('%s: %p', (_label, raw) => {
             expect(resolveSafeNextPath(raw, ORIGIN)).toBe('/');
         });
