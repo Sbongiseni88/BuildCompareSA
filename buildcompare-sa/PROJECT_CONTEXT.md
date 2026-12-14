@@ -60,15 +60,20 @@ Originally a retail consumer price-comparison app; pivoted to B2B tender tooling
 7. **Preliminaries / structural / narrative-preamble lines are NEVER retail-priced** — they get an all-N/A
    matrix + a B2B P&G service estimate + BCCEI labour (`shouldBypassRetailPricing` in `boq-engine.ts`).
 
-## ⚠️ Pricing is currently ESTIMATED, not scraped (demo MVP)
+## ⚠️ Pricing demo mode — OFF by default (quarantined, 2026-06-23)
 
-- Env flag **`DEMO_ESTIMATED_PRICES`** (default ON). When on, the market-knowledge/AI estimate
-  paths expand a single indicative estimate into a believable **per-store spread with per-(item,store)
-  deterministic variance** — so prices populate and **no single store always wins**.
-- These are clearly labelled **"ESTIMATE"** in the UI (only `cached-scrape` source shows "LIVE PRICE").
-- **Real scraped prices always take priority** (warm `price_cache` is checked first), so estimates only
-  fill gaps. Set `DEMO_ESTIMATED_PRICES=false` to restore strict N/A-until-scraped behaviour.
-- The "make it real" plan is `.agent/live-pricing-plan.md` (wire Browserbase → DeepSeek into `boq-batch`).
+- Env flag **`DEMO_ESTIMATED_PRICES`** (default **OFF**, opt-in only). Set
+  `DEMO_ESTIMATED_PRICES=true` (or `=1`) to re-enable the synthesized per-store
+  spread for a controlled demo. Anything else (unset, empty, "false", "0") keeps
+  the loop strictly truthful — every supplier column resolves from real scraped
+  data or N/A. Default was flipped from ON → OFF after the pricing-loop truth
+  brief; serving demo prices as real shelf prices is a Sev-1 integrity violation.
+- When the demo flag is OFF and `price_cache` is cold, the resolver returns a
+  single labelled `indicativeEstimateZar` per line; supplier columns stay N/A.
+- The "make it real" plan is `.agent/live-pricing-plan.md` (wire Browserbase →
+  DeepSeek into `boq-batch`). The scheduled scraper workflow
+  (`.github/workflows/price-pipeline.yml`, cron `0 2 * * *`) is the cache
+  warmer; see the truth report for its run history.
 
 ## What this session did (committed)
 
