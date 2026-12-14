@@ -141,7 +141,7 @@ branches/worktrees.
 
 ## 7. Engineering rules
 
-- **Repo layout:** git root is `BuildCompareSA/`; the app is `buildcompare-sa/` (Next.js 16, React 19, Supabase, Tailwind).
+- **Repo layout:** git root is `BuildCompareSA/`. Until task 017 the app is `buildcompare-sa/` (Next.js 16, React 19, Supabase, Tailwind). After 017: `apps/web` (screens + thin API routes), `packages/core` (framework-free business logic), `packages/db` (schema, migrations, typed client), `infra/` (Supabase/Vercel config). Business rules go in `core`, never in routes or components.
 - **Database:** versioned migrations via the Supabase CLI (`supabase/migrations/`). Every migration runs on the **staging** Supabase project first, then production. Take a backup/dump before any production migration that drops or rewrites data. RLS on every tenant table.
 - **API routes:** every handler starts with `requireUser()` from `src/lib/api-auth.ts`.
 - **AI providers:** DeepSeek primary → Groq fallback → throw. No silent fallbacks to defaults (a hardcoded number on AI failure is a Law 2 violation).

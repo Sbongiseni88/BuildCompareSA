@@ -19,6 +19,7 @@
 - [002](002-docs-cleanup-and-skills.md): Salvage + delete old docs; write CLAUDE.md, README, docs/, 3 domain skills · `todo`
 - [003](003-security-and-law-fixes.md): Remove the price-inventing `/api/estimate` (Sev-1) + patch critical/high CVEs · `todo`
 - [004](004-strip-to-tender-flow.md): Delete consumer features, scraper, SANS, Landed Cost; app shows only the tender flow · `todo`
+- [017](017-monorepo.md): Monorepo: apps/web, packages/core, packages/db, infra/ (npm workspaces + Turborepo) · `todo`
 - [005](005-migrations-and-staging.md): Supabase CLI, versioned migrations, staging project, CI checks · `todo`
 
 ## LATER (the v1 path, roughly in order)

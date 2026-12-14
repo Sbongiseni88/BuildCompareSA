@@ -49,3 +49,11 @@ New day-to-day technical decisions go in `tasks/DECISIONS.md`, not here.
 | L-29 | Domain skills | **Rewrite all three** from current code and decisions (BoQ parsing, BCCEI labour, quote pricing) | Supersedes the "migrate" wording in L-19. |
 | L-30 | Docs home | Git root: `BuildCompareSA/{CLAUDE.md, README.md, docs/, tasks/, .claude/}`; `buildcompare-sa/` holds code only | |
 | L-31 | Timing | **Task 002**, right after task 001 (commit pending work), before any feature slice | |
+
+# Monorepo decisions (founder, 2026-12-14, third round)
+
+| # | Area | Decision | Why / notes |
+|---|---|---|---|
+| L-32 | Monorepo | Convert to a monorepo with screens, business logic, database and infra separated; **shape delegated to Claude** | Chosen shape and tooling are logged in `tasks/DECISIONS.md`; task 017. |
+| L-33 | Cloud | **Stay on Vercel + Supabase**; config as code in `infra/`; drop AWS leftovers | Cheapest and simplest for v1. |
+| L-34 | Timing | Monorepo restructure **after 004, before 005** | |
