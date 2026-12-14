@@ -75,6 +75,7 @@ describe('spreadPgBalance — percentage-based P&G spread tool', () => {
       { id: 'a', materialValueZar: 1 },
       { id: 'b', materialValueZar: 1 },
       { id: 'c', materialValueZar: 1 },
+      {id: 'd', materialValueZar:1},
     ];
     const out = spreadPgBalance(100, odd);
     const total = out.reduce((s, r) => s + r.pgAllocationZar, 0);
