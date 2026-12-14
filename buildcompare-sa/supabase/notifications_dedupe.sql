@@ -13,8 +13,10 @@
 --
 -- Application-side batching narrows the window but cannot close it — only the
 -- database can. This partial unique index makes the duplicate physically
--- impossible, which lets the client insert with `ignoreDuplicates` and stop
--- caring about the race entirely.
+-- impossible. The client does a plain INSERT and treats a unique violation
+-- (SQLSTATE 23505) as success. It cannot use upsert/ON CONFLICT (user_id,
+-- title): a partial index is only an arbiter when the WHERE clause is also
+-- given, which PostgREST's onConflict cannot express (error 42P10).
 --
 -- Partial (WHERE read = false) on purpose: once the user reads an alert, a
 -- fresh one for the same project SHOULD be allowed through later.

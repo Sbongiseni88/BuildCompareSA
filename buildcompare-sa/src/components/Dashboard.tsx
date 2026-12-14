@@ -135,17 +135,26 @@ export default function Dashboard({ onNavigateToProjects, onNavigateToCompare, o
                             }));
 
                         if (toInsert.length > 0) {
-                            // ignoreDuplicates: a concurrent tab may have won
-                            // the same insert; that is success, not an error.
-                            const { error: insertError } = await supabase
-                                .from('notifications')
-                                .upsert(toInsert, {
-                                    onConflict: 'user_id,title',
-                                    ignoreDuplicates: true,
-                                });
+                            // Plain insert, one row per alert. Dedupe is done by
+                            // the partial unique index
+                            // notifications_unread_user_title_idx
+                            // (user_id, title) WHERE read = false, see
+                            // supabase/notifications_dedupe.sql. An upsert with
+                            // onConflict cannot target a partial index (42P10),
+                            // so a concurrent tab winning the same insert shows
+                            // up as a unique violation (23505): that is success.
+                            // Rows go one at a time so one duplicate does not
+                            // abort the other alerts in the batch.
+                            const results = await Promise.all(
+                                toInsert.map(row =>
+                                    supabase.from('notifications').insert(row)
+                                )
+                            );
 
-                            if (insertError) {
-                                console.error('Budget alert insert failed:', insertError.message);
+                            for (const { error: insertError } of results) {
+                                if (insertError && insertError.code !== '23505') {
+                                    console.error('Budget alert insert failed:', insertError.message);
+                                }
                             }
                         }
                     }
