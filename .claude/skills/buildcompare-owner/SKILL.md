@@ -152,22 +152,25 @@ branches/worktrees.
 
 ## 8. Documentation: one source of truth
 
-After task 002 the only docs are (all at the git root):
+The only docs are (all at the git root):
 - `CLAUDE.md`: short, repo layout + how to run/test + "load buildcompare-owner".
-- `README.md`: for humans (product, setup, run). The one in `buildcompare-sa/` is merged in.
+- `README.md`: for humans (product, setup, run). The one in `buildcompare-sa/` was merged in.
 - `docs/ARCHITECTURE.md`: the current system; update it in the same PR as any slice that changes it.
 - `docs/POPIA.md`: privacy/compliance for stored contractor quotes.
 - `tasks/` and `.claude/skills/`.
 
 Everything else (`devs/`, `.agent/`, `PROJECT_CONTEXT.md`, `TECHNICAL_SPEC.md`, `PROJECT_HANDOFF.md`,
-the root plan/notes files, stray one-off scripts) is **deleted in task 002**, after its still-true
-facts are salvaged into the living docs. Until then, where any of them conflicts with this skill,
-**this skill wins**. In particular these are **obsolete**: the fixed 15-column / 7-store export, the
-retail matrix as source of truth, the scraper as a price source, the "Middle-Man PM + Fable
-executor" model, `PROJECT_BOARD.md`, and `DEMO_ESTIMATED_PRICES`.
+the root plan/notes files, the one-off Python scripts) **was deleted in task 002**, after its
+still-true facts were salvaged into the living docs and skills; git history keeps the originals. If you
+meet a leftover reference to them (for example a code comment citing `.agent/...` or
+`team_standards.md`), **this skill and the domain skills win**. These ideas from the old docs are
+**obsolete**: the fixed 15-column / 7-store export, the retail matrix as source of truth, the scraper as
+a price source, the "Middle-Man PM + Fable executor" model, `PROJECT_BOARD.md`, and
+`DEMO_ESTIMATED_PRICES`.
 
-The three old domain skills are **rewritten from scratch** against the current code and decisions
-(not copied): BoQ parsing, BCCEI labour, and quote pricing (replacing the retail matrix).
+The three old domain skills were **rewritten from scratch** in task 002 against the current code and
+decisions (not copied): `.claude/skills/boq-parsing`, `.claude/skills/bccei-labour`, and
+`.claude/skills/quote-pricing` (which replaces the retail matrix).
 
 Never create a new planning/handoff/notes .md outside `tasks/` or `docs/`. A doc that isn't kept
 current gets deleted, not archived.
