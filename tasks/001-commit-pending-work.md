@@ -1,5 +1,5 @@
 # 001: Pending work is reviewed, committed in logical commits and merged
-status: todo
+status: in-review
 owner: implementer
 branch: chore/001-commit-pending-work
 depends-on: none
@@ -28,4 +28,4 @@ on top of uncommitted work (decision L-04).
   `452e088` (gitignore commit) instead of the ci commit `7392084`. (3) New CI `npm audit --audit-level=high` will fail
   until task 003 upgrades Next (critical advisory). (4) `project_spend.sql` / `notifications_dedupe.sql` / `policies.sql`
   are not yet applied anywhere tracked: 005 must capture what prod actually has.
-  Not done yet: push + PR (waiting on founder approval for pushing to GitHub).
+  PR: https://github.com/Sbongiseni88/BuildCompareSA/pull/1 (opened 2026-12-14). Next: Reviewer, then Tester.

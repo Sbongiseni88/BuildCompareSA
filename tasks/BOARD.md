@@ -13,7 +13,7 @@
 - **Create a free staging Supabase project** and add its keys to `.env.staging.local` when 005 asks.
 
 ## NOW
-- [001](001-commit-pending-work.md): Review and commit the 35 pending files via PR · `todo`
+- [001](001-commit-pending-work.md): Review and commit the 35 pending files via PR · `in-review` (PR #1)
 
 ## NEXT (foundation, in order)
 - [002](002-docs-cleanup-and-skills.md): Salvage + delete old docs; write CLAUDE.md, README, docs/, 3 domain skills · `todo`
