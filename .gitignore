@@ -7,3 +7,6 @@
 buildcompare-sa/login-page.png
 
 .DS_Store
+
+# Agent git worktrees (Claude Code isolation)
+.claude/worktrees/

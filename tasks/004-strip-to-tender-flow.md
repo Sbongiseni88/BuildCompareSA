@@ -20,3 +20,4 @@ shows one focused product and agents have less code to misread.
 - [ ] Playwright walk-through: login → projects → open a project, with no dead links and no console errors. Screenshot in the PR.
 
 ## Notes / log
+- 2026-12-14 PM: from 001 testing: `MarketTicker.tsx` shows hardcoded invented prices on the dashboard (Law 2; already on the delete list, make sure it goes); `/images/pattern.svg` 404s; manifest `logo.png` size mismatch.
