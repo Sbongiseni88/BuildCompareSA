@@ -10,14 +10,14 @@
 - **Real supplier quotes** (PDF/Excel/CSV) priced against the SAPS Welkom BoQ. Aim for 4+, including an electrical
   and a plumbing specialist, to reach 80%. Blocks 016.
 - **The real SAPS Welkom BoQ file** placed where agents can use it (path to be agreed in 006). Blocks proof on 006+.
+- **Keep prod Supabase awake**: it paused for inactivity on 2026-12-14 (restored same day).
 - **Create a free staging Supabase project** and add its keys to `.env.staging.local` when 005 asks.
 
 ## NOW
-- [001](001-commit-pending-work.md): Review and commit the 35 pending files via PR · `in-review` (PR #1)
+- [003](003-security-and-law-fixes.md): Remove the price-inventing `/api/estimate`, the P&G rate book (Sev-1) + patch critical/high CVEs · `in-progress`
 
-## NEXT (foundation, in order)
+## NEXT (foundation, in order: 003 → 002 → 004 → 017 → 005)
 - [002](002-docs-cleanup-and-skills.md): Salvage + delete old docs; write CLAUDE.md, README, docs/, 3 domain skills · `todo`
-- [003](003-security-and-law-fixes.md): Remove the price-inventing `/api/estimate` (Sev-1) + patch critical/high CVEs · `todo`
 - [004](004-strip-to-tender-flow.md): Delete consumer features, scraper, SANS, Landed Cost; app shows only the tender flow · `todo`
 - [017](017-monorepo.md): Monorepo: apps/web, packages/core, packages/db, infra/ (npm workspaces + Turborepo) · `todo`
 - [005](005-migrations-and-staging.md): Supabase CLI, versioned migrations, staging project, CI checks · `todo`
@@ -36,7 +36,7 @@
 - [016](016-demo-acceptance-run.md): Demo acceptance run on production with real quotes (≥ 80%) · `blocked: real quotes`
 
 ## DONE
-_(nothing proven yet)_
+- [001](001-commit-pending-work.md): Pending work reviewed (3 rounds), tested on prod Supabase, merged (PR #1) · `done`
 
 ## After v1 (not scheduled)
 - Scraping as a labelled "retail reference price" (L-24) · OCR for scanned files (L-18) · Billing tiers (L-01) · Quote pooling (L-08)
