@@ -34,7 +34,6 @@ import {
 } from '@/lib/retail-matrix';
 import { priceCacheKey, readCachedMatrices, type CachedMatrix } from '@/lib/price-cache';
 import { matchCatalogueProduct } from '@/lib/catalogue-match';
-import { estimatePgService, type PgServiceEstimate } from '@/lib/pg-services';
 import { mapLegacyToTenderCategory, guessTenderCategory } from '@/lib/tender-categories';
 import { estimateLabour } from '@/lib/bccei/labour';
 import { isBoqCategory, type BoqCategory } from '@/lib/bccei/labour-defaults';
@@ -73,13 +72,6 @@ export interface BatchPriceResult {
     matrix: RetailMatrix;
     /** BCCEI tender category resolved for this material. */
     tenderCategory: BoqCategory;
-    /**
-     * Virtualized B2B site-operational service estimate for Preliminaries
-     * lines (site offices, toilets, scaffolding, H&S allowances…). Clearly
-     * labelled an indicative service rate — NEVER a retail price and never
-     * part of the 5-store matrix.
-     */
-    pgService?: PgServiceEstimate | null;
     /**
      * Single indicative mid-market estimate (ZAR/unit) for lines the warm
      * price_cache could not verify. NEVER expanded into a per-store spread —
@@ -230,13 +222,8 @@ function buildMatrixFromQuotes(
  */
 function buildNoRetailResult(material: Material): BatchPriceResult {
     const tenderCategory = resolveTenderCategory(material);
-    // Preliminaries lines get costed against the B2B site-services rate book
-    // (site offices, chemical toilets, scaffolding, H&S allowances…) instead
-    // of fabricated retail columns. The 5-store matrix stays all-N/A.
-    const pgService =
-        tenderCategory === 'Preliminaries'
-            ? estimatePgService(material.name, material.quantity)
-            : null;
+    // Law 2: Preliminaries lines are honest N/A (awaiting a quote). No rate
+    // book, no indicative service fee — the 5-store matrix stays all-N/A.
     return {
         material,
         quotes: [],
@@ -248,7 +235,6 @@ function buildNoRetailResult(material: Material): BatchPriceResult {
         matrix: blankMatrix('not_attempted'),
         tenderCategory,
         bccei: bcceiForMaterial(material),
-        pgService,
     };
 }
 

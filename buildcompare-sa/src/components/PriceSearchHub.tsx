@@ -546,7 +546,6 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
                             potentialSavings: r.potentialSavings,
                             isLive: r.source === 'cached-scrape',
                             tenderCategory: r.tenderCategory,
-                            pgService: r.pgService ?? null,
                             indicativeEstimateZar: r.indicativeEstimateZar ?? null,
                             estimateBasis: r.estimateBasis,
                         };
@@ -649,9 +648,10 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
     /**
      * Tender executive summary — the 3-cell BoQ-style headline block.
      *
-     *   GRAND BID ESTIMATE   — materials (cheapest × qty) + P&G site rates
-     *                          + BCCEI labour, then uplifted by the CIDB
-     *                          markup margin.
+     *   GRAND BID ESTIMATE   — materials (cheapest × qty) + BCCEI labour,
+     *                          then uplifted by the CIDB markup margin.
+     *                          P&G lines are N/A (awaiting a quote) and add
+     *                          nothing.
      *   BCCEI LABOUR TOTAL   — sum of per-line gazetted labour figures
      *                          (per-unit × quantity).
      *   ACTIVE MARKUP        — current CIDB-bracket margin, badged.
@@ -663,7 +663,6 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
     const executiveSummary = useMemo(() => {
         let materialsTotal = 0;
         let labourTotal = 0;
-        let pgServicesTotal = 0;
         let pricedLineCount = 0;
         let estimateLineCount = 0;
         let prelimLineCount = 0;
@@ -679,18 +678,16 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
             if (perUnitLabour > 0) {
                 labourTotal += perUnitLabour * qty;
             }
-            if (r.pgService?.totalZar) {
-                pgServicesTotal += r.pgService.totalZar;
+            if ((r.tenderCategory || '').toLowerCase() === 'preliminaries') {
                 prelimLineCount += 1;
             }
         }
-        const subtotal = materialsTotal + pgServicesTotal + labourTotal;
+        const subtotal = materialsTotal + labourTotal;
         const markupFactor = Math.max(0, markupPercent) / 100;
         const grandBidEstimate = subtotal * (1 + markupFactor);
         return {
             materialsTotal,
             labourTotal,
-            pgServicesTotal,
             subtotal,
             grandBidEstimate,
             pricedLineCount,
@@ -1261,11 +1258,11 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
                                             </div>
 
                                             {/* No-quote lines never get fabricated store prices. Three
-                                                honest cases: P&G service fee, unverified market estimate,
-                                                or plain all-N/A. Bold tender badges separate service
-                                                overheads from real materials at a glance. */}
+                                                honest cases: P&G allowance (N/A, awaiting a quote),
+                                                unverified market estimate, or plain all-N/A. Bold tender
+                                                badges separate service overheads from real materials. */}
                                             {!result.bestPrice && (
-                                                (result.tenderCategory || '').toLowerCase() === 'preliminaries' || result.pgService ? (
+                                                (result.tenderCategory || '').toLowerCase() === 'preliminaries' ? (
                                                     <div className="p-4 md:p-5 bg-gradient-to-r from-blue-500/10 to-transparent border-b border-white/5">
                                                         <div className="flex items-center gap-2 mb-3 flex-wrap">
                                                             <span className="tender-badge tender-badge--pg">
@@ -1275,23 +1272,10 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
                                                                 Site Operations / Service Fee
                                                             </span>
                                                         </div>
-                                                        {result.pgService ? (
-                                                            <div className="space-y-1.5">
-                                                                <p className="text-base md:text-lg font-bold text-white">
-                                                                    {result.pgService.label}:
-                                                                    <span className="num-tabular ml-2">{formatCurrency(result.pgService.totalZar)}</span>
-                                                                </p>
-                                                                <p className="text-xs text-slate-400 font-medium" title={result.pgService.basis}>
-                                                                    {formatCurrency(result.pgService.rateZar)}/{result.pgService.unit} × {result.pgService.qty} — indicative B2B
-                                                                    site-services rate, not a retail price.
-                                                                </p>
-                                                            </div>
-                                                        ) : (
-                                                            <p className="text-sm text-slate-300 font-medium">
-                                                                No hardware-retail product applies to this line. Supplier columns export as
-                                                                N/A — cost it via the BCCEI labour estimate in the sourcing file.
-                                                            </p>
-                                                        )}
+                                                        <p className="text-sm text-slate-300 font-medium">
+                                                            N/A · Awaiting quote. No hardware-retail product applies to this line; supplier
+                                                            columns export as N/A — cost it from a supplier quote or the BCCEI labour estimate.
+                                                        </p>
                                                     </div>
                                                 ) : (result.indicativeEstimateZar ?? 0) > 0 ? (
                                                     <div className="p-4 md:p-5 bg-gradient-to-r from-yellow-500/10 to-transparent border-b border-white/5">
