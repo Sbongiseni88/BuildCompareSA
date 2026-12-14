@@ -18,7 +18,6 @@ import {
     X,
     Check,
     Loader2,
-    Calculator,
     Zap,
 } from 'lucide-react';
 import { Project } from '@/types';
@@ -124,6 +123,7 @@ export default function ProjectsManager({
                 createdAt: new Date(p.created_at),
                 totalBudget: Number(p.total_budget),
                 spent: Number(p.spent),
+                unpricedLineCount: Number(p.unpriced_line_count ?? 0),
                 status: p.status as any,
                 materials: (p.project_materials || []).map((m: any) => ({
                     id: m.id,
@@ -172,6 +172,10 @@ export default function ProjectsManager({
             if (abortControllerRef.current) abortControllerRef.current.abort();
             clearTimeout(hardFailsafe);
         };
+    // `fetchProjects` is redefined every render, so listing it here would make
+    // this effect re-run on every render — an infinite fetch loop. Keyed on the
+    // identity that should actually trigger a refetch instead.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.id, authLoading]);
 
     const filteredProjects = useMemo(() => projects.filter(project => {
@@ -190,15 +194,6 @@ export default function ProjectsManager({
         }).format(value);
     }, []);
 
-    const getStatusColor = useCallback((status: string) => {
-        switch (status) {
-            case 'active': return 'badge-success';
-            case 'completed': return 'badge-info';
-            case 'on-hold': return 'badge-warning';
-            default: return 'badge-info';
-        }
-    }, []);
-
     const handleCreateProject = async () => {
         if (!newProjectName || !newProjectLocation || !newProjectBudget) return;
         if (!user) {
@@ -215,6 +210,7 @@ export default function ProjectsManager({
             createdAt: new Date(),
             totalBudget: parseFloat(newProjectBudget),
             spent: 0,
+            unpricedLineCount: 0,
             status: 'active',
             materials: [],
             _pending: true,
@@ -225,6 +221,10 @@ export default function ProjectsManager({
         const savedLocation = newProjectLocation;
         const savedBudget = newProjectBudget;
 
+        // `isCreating` gates the submit button's spinner and disabled state, but
+        // nothing ever set it — so the button stayed live during the round trip
+        // and a double-click could create two projects.
+        setIsCreating(true);
         setProjects(prev => [placeholderProject, ...prev]);
         setShowCreateModal(false);
         setNewProjectName('');
@@ -240,7 +240,10 @@ export default function ProjectsManager({
                     location: savedLocation,
                     total_budget: parseFloat(savedBudget),
                     status: 'active',
-                    spent: 0
+                    // `spent` is deliberately NOT sent: it is maintained by
+                    // the project_materials_spend_sync trigger (see
+                    // supabase/project_spend.sql). Writing it here would race
+                    // the trigger and reintroduce the always-zero bug.
                 }])
                 .select()
                 .single();
@@ -257,6 +260,7 @@ export default function ProjectsManager({
                         createdAt: new Date(data.created_at),
                         totalBudget: Number(data.total_budget),
                         spent: Number(data.spent),
+                        unpricedLineCount: Number(data.unpriced_line_count ?? 0),
                         status: data.status,
                         materials: []
                     } : p
@@ -271,6 +275,8 @@ export default function ProjectsManager({
             setNewProjectBudget(savedBudget);
             setShowCreateModal(true);
             showError(`Failed to create project: ${error.message || 'Unknown error'}`);
+        } finally {
+            setIsCreating(false);
         }
     };
 
@@ -304,7 +310,10 @@ export default function ProjectsManager({
                 quantity: parseFloat(newMaterialQuantity),
                 unit: newMaterialUnit,
                 category: newMaterialCategory,
-                estimated_price: 0 // Default
+                // NULL = "not priced yet", which is the truth for a manually
+                // added line. 0 would mean "this material is free" and would
+                // be summed into the project's spend as such.
+                estimated_price: null as number | null,
             };
 
             const { data, error } = await supabase

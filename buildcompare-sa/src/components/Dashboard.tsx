@@ -82,6 +82,7 @@ export default function Dashboard({ onNavigateToProjects, onNavigateToCompare, o
                     createdAt: new Date(p.created_at),
                     totalBudget: Number(p.total_budget),
                     spent: Number(p.spent),
+                    unpricedLineCount: Number(p.unpriced_line_count ?? 0),
                     status: p.status,
                     materials: (p.project_materials || []).map((m: any) => ({
                         id: m.id,
@@ -96,37 +97,71 @@ export default function Dashboard({ onNavigateToProjects, onNavigateToCompare, o
                 setProjects(mappedProjects);
                 writeDashboardCache(user.id, mappedProjects);
 
-                // Check for budget alerts
-                mappedProjects.forEach(async (p) => {
-                    if (p.totalBudget > 0 && p.spent >= p.totalBudget * 0.8) {
-                        const title = `Budget Alert: ${p.name}`;
-                        const { data: existing } = await supabase
-                            .from('notifications')
-                            .select('id')
-                            .eq('user_id', user.id)
-                            .eq('title', title)
-                            .eq('read', false)
-                            .limit(1);
-                        
-                        if (!existing || existing.length === 0) {
-                            await supabase.from('notifications').insert({
+                // Budget alerts. Previously this was `forEach(async …)`, which
+                // fires N unawaited promises: rejections went unhandled, the
+                // writes raced the enclosing try/catch, and each project cost
+                // a separate round trip. Now it is one SELECT + one INSERT,
+                // awaited, with the duplicate race closed in the database by
+                // notifications_unread_user_title_idx (see supabase/
+                // notifications_dedupe.sql).
+                const breached = mappedProjects.filter(
+                    p => p.totalBudget > 0 && p.spent >= p.totalBudget * 0.8
+                );
+
+                if (breached.length > 0) {
+                    const titles = breached.map(p => `Budget Alert: ${p.name}`);
+
+                    const { data: existing, error: existingError } = await supabase
+                        .from('notifications')
+                        .select('title')
+                        .eq('user_id', user.id)
+                        .eq('read', false)
+                        .in('title', titles);
+
+                    if (existingError) {
+                        console.error('Budget alert lookup failed:', existingError.message);
+                    } else {
+                        const alreadyAlerted = new Set(
+                            (existing ?? []).map((n: { title: string }) => n.title)
+                        );
+                        const toInsert = breached
+                            .filter(p => !alreadyAlerted.has(`Budget Alert: ${p.name}`))
+                            .map(p => ({
                                 user_id: user.id,
-                                type: 'system',
-                                title: title,
+                                type: 'system' as const,
+                                title: `Budget Alert: ${p.name}`,
                                 message: `Your project "${p.name}" has reached ${Math.round((p.spent / p.totalBudget) * 100)}% of its budget.`,
-                                read: false
-                            });
+                                read: false,
+                            }));
+
+                        if (toInsert.length > 0) {
+                            // ignoreDuplicates: a concurrent tab may have won
+                            // the same insert; that is success, not an error.
+                            const { error: insertError } = await supabase
+                                .from('notifications')
+                                .upsert(toInsert, {
+                                    onConflict: 'user_id,title',
+                                    ignoreDuplicates: true,
+                                });
+
+                            if (insertError) {
+                                console.error('Budget alert insert failed:', insertError.message);
+                            }
                         }
                     }
-                });
+                }
 
                 // Cleanup Welcome Message if projects exist
                 if (mappedProjects.length > 0) {
-                    await supabase
+                    const { error: welcomeError } = await supabase
                         .from('notifications')
                         .delete()
                         .eq('user_id', user.id)
                         .eq('title', 'Welcome to BuildCompare SA!');
+
+                    if (welcomeError) {
+                        console.error('Welcome notification cleanup failed:', welcomeError.message);
+                    }
                 }
             }
         } catch (e: any) {
@@ -141,7 +176,6 @@ export default function Dashboard({ onNavigateToProjects, onNavigateToCompare, o
             setDataLoading(false);
             setDataReady(true);
         }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user, supabase]);
 
     React.useEffect(() => {
@@ -493,6 +527,18 @@ export default function Dashboard({ onNavigateToProjects, onNavigateToCompare, o
                                                     {progressPercent.toFixed(1)}% of Budget
                                                 </span>
                                             </div>
+
+                                            {/* Unpriced lines are EXCLUDED from `spent` rather than
+                                                counted as R0, so the figure above is partial whenever
+                                                this count is non-zero. Saying so is the difference
+                                                between an honest N/A and a silently understated total. */}
+                                            {project.unpricedLineCount > 0 && (
+                                                <p className="mt-2 text-xs text-amber-400/90 font-medium">
+                                                    Partial total — {project.unpricedLineCount} line
+                                                    {project.unpricedLineCount === 1 ? '' : 's'} not yet priced
+                                                    {' '}(excluded, not counted as R0).
+                                                </p>
+                                            )}
                                         </div>
                                     </div>
                                 );

@@ -7,7 +7,19 @@ export interface Project {
     location: string;
     createdAt: Date;
     totalBudget: number;
+    /**
+     * Committed spend, maintained by a database trigger as
+     * SUM(quantity * estimated_price) over the project's materials — counting
+     * ONLY lines that have a store-verified price. Never write this from the
+     * client. See supabase/project_spend.sql.
+     */
     spent: number;
+    /**
+     * How many material lines have no price yet. When non-zero, `spent` is a
+     * PARTIAL figure and must be presented as such — unpriced lines are
+     * excluded from the sum rather than counted as R0.
+     */
+    unpricedLineCount: number;
     status: 'active' | 'completed' | 'on-hold';
     materials: Material[];
 }

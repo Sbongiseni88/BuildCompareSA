@@ -31,6 +31,8 @@ DROP POLICY IF EXISTS "Users can manage their own price alerts" ON price_alerts;
 DROP POLICY IF EXISTS "Users can view own notifications" ON notifications;
 DROP POLICY IF EXISTS "Users can view their own notifications" ON notifications;
 DROP POLICY IF EXISTS "Users can update own notifications" ON notifications;
+DROP POLICY IF EXISTS "Users can insert own notifications" ON notifications;
+DROP POLICY IF EXISTS "Users can delete own notifications" ON notifications;
 
 -- ========================================
 -- Enable Row Level Security
@@ -176,10 +178,27 @@ USING (auth.uid() = user_id);
 -- ========================================
 -- NOTIFICATIONS POLICIES
 -- ========================================
-CREATE POLICY "Users can view own notifications" 
-ON notifications FOR SELECT 
+CREATE POLICY "Users can view own notifications"
+ON notifications FOR SELECT
 USING (auth.uid() = user_id);
 
-CREATE POLICY "Users can update own notifications" 
-ON notifications FOR UPDATE 
+CREATE POLICY "Users can update own notifications"
+ON notifications FOR UPDATE
+USING (auth.uid() = user_id);
+
+-- INSERT and DELETE were missing while RLS was enabled, so Postgres denied
+-- every write. The app inserts budget alerts (Dashboard) and price-drop
+-- alerts (PriceSearchHub), and deletes on "Clear all" (NotificationCenter) —
+-- all three failed silently because the callers discarded the error and had
+-- already updated local state optimistically. Symptom: notifications appeared
+-- to clear, then returned on refresh; budget alerts never persisted.
+--
+-- WITH CHECK pins the row to the caller, so a user can only ever create a
+-- notification addressed to themselves.
+CREATE POLICY "Users can insert own notifications"
+ON notifications FOR INSERT
+WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users can delete own notifications"
+ON notifications FOR DELETE
 USING (auth.uid() = user_id);

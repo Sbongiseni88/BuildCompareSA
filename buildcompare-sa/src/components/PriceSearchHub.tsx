@@ -5,24 +5,12 @@ import {
     Search,
     MapPin,
     ArrowRight,
-    Camera,
     Loader2,
-    ShoppingCart,
-    Star,
-    Truck,
     AlertCircle,
     Package,
-    Tag,
-    Building2,
-    Store,
-    Phone,
     Navigation,
-    Filter,
-
-    Map as MapIcon,
     Check,
     Download,
-    LayoutGrid,
     FileText,
     ExternalLink,
     CheckCircle2,
@@ -70,7 +58,7 @@ const popularSearchItems: Material[] = [
 export default function PriceSearchHub({ initialMaterials = [], onClearInitial }: PriceSearchHubProps) {
     const { user } = useAuthContext();
     const supabase = createClient();
-    const { showWarning, showSuccess, showInfo, showError } = useToast();
+    const { showWarning, showSuccess, showError } = useToast();
     const debounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const [highlightedIndex, setHighlightedIndex] = useState(-1);
 
@@ -83,7 +71,14 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
     const [manualLocation, setManualLocation] = useState('');
     const [isLocating, setIsLocating] = useState(false);
     const [locationError, setLocationError] = useState<string | null>(null);
+        // UNWIRED: `radius` IS read (sent to /api/prices/compare and rendered as
+    // "{radius} km Radius"), but no control ever calls setRadius — so the search
+    // radius is permanently 20 km and the displayed value is not adjustable.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const [radius, setRadius] = useState(20);
+        // UNWIRED: `sortBy` is persisted to sessionStorage and read back, but nothing
+    // calls setSortBy, so the sort mode can never change from 'price'.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const [sortBy, setSortBy] = useState<'price' | 'distance' | 'rating'>(() => {
         try { return (sessionStorage.getItem('bc_search_sort') as any) || 'price'; } catch { return 'price'; }
     });
@@ -241,6 +236,9 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
             performSearch(initialMaterials);
             onClearInitial?.();
         }
+    // `performSearch` is redefined every render; listing it would re-fire this
+    // one-shot hand-off effect continuously. Keyed on the incoming payload.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [initialMaterials, onClearInitial]);
 
     // Debounced autocomplete — waits 200ms after typing stops
@@ -595,6 +593,9 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
         }
     };
 
+    // UNWIRED: a complete category-tile search handler that nothing calls. The
+    // popular-category tiles render but are not clickable.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const handleCategoryClick = (term: string) => {
         setSearchMode('manual');
         setSearchQuery(term);
@@ -782,7 +783,12 @@ export default function PriceSearchHub({ initialMaterials = [], onClearInitial }
                 category: res.material.category || 'other',
                 quantity: res.material.quantity,
                 unit: res.material.unit || 'unit',
-                estimated_price: res.bestPrice?.price ?? 0,
+                // NULL, not 0. The resolver returns bestPrice: null when no
+                // store-verified price exists; collapsing that to 0 would
+                // persist "this line is free" instead of "price unknown", and
+                // it would then be summed into the project's spend as R0.
+                // estimated_price is nullable precisely so N/A survives here.
+                estimated_price: res.bestPrice?.price ?? null,
             }));
             const { error } = await supabase.from('project_materials').insert(payload);
             if (error) throw error;
