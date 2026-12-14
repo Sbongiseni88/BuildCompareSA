@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
 
         console.log(
             `✅ Batch complete: ${result.stats.cached} cached, ` +
-            `${result.stats.knowledgeMatched} knowledge, ${result.stats.failed} N/A`
+            `${result.stats.nonRetail} non-retail, ${result.stats.failed} N/A`
         );
 
         return NextResponse.json({
