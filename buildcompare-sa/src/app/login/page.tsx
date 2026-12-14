@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useAuthContext } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { Eye, EyeOff } from 'lucide-react';
+import { resolveSafeNextPath } from '@/lib/safe-redirect';
 
 /**
  * Where to send the user after a successful sign-in.
@@ -19,15 +20,14 @@ import { Eye, EyeOff } from 'lucide-react';
  * value is only needed inside submit handlers — well after hydration — so
  * there is no reason to make it a render-time dependency.
  *
- * Only same-origin absolute paths are honoured. A protocol-relative value
- * ("//evil.com") is a valid URL path prefix but navigates off-site, so it is
- * rejected explicitly — otherwise `next` would be an open-redirect vector.
+ * The value is untrusted, so it goes through `resolveSafeNextPath`, which
+ * resolves it with the URL parser and accepts only a same-origin result
+ * (otherwise `next` would be an open-redirect vector).
  */
 function resolveNextPath(): string {
     if (typeof window === 'undefined') return '/';
     const raw = new URLSearchParams(window.location.search).get('next');
-    if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return '/';
-    return raw;
+    return resolveSafeNextPath(raw, window.location.origin);
 }
 
 export default function LoginPage() {
