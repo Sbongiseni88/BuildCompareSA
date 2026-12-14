@@ -100,8 +100,9 @@ export default function Dashboard({ onNavigateToProjects, onNavigateToCompare, o
                 // Budget alerts. Previously this was `forEach(async …)`, which
                 // fires N unawaited promises: rejections went unhandled, the
                 // writes raced the enclosing try/catch, and each project cost
-                // a separate round trip. Now it is one SELECT + one INSERT,
-                // awaited, with the duplicate race closed in the database by
+                // a separate round trip. Now it is one SELECT, then one
+                // INSERT per new alert, run in parallel and awaited together,
+                // with the duplicate race closed in the database by
                 // notifications_unread_user_title_idx (see supabase/
                 // notifications_dedupe.sql).
                 const breached = mappedProjects.filter(
