@@ -1,57 +1,14 @@
 /**
- * Tests for the P&G site-services module: service-rate matching for
- * Preliminaries lines (clearly-labelled B2B estimates, never retail
- * quotes) and the percentage-based P&G spread tool.
+ * Tests for the percentage-based P&G spread tool. It only spreads a
+ * caller-supplied balance; it never invents a P&G amount.
  */
 
-import {
-  matchPgService,
-  estimatePgService,
-  spreadPgBalance,
-} from '../pg-services';
+import * as pgServices from '../pg-services';
+import { spreadPgBalance } from '../pg-services';
 
-describe('matchPgService', () => {
-  it.each([
-    ['Allow for site establishment and offices', 'site-office'],
-    ['Provide chemical toilets for the duration of the works', 'chemical-toilet'],
-    ['Scaffolding to external elevations', 'scaffolding'],
-    ['Shoring to existing openings', 'shoring'],
-    ['Health and Safety officer as per OHS Act', 'hs-officer'],
-    ['Temporary site fencing 1.8m high', 'fencing'],
-    ['Allow for site supervision', 'supervision'],
-    ['Temporary water and electricity supply', 'temp-services'],
-  ])('matches "%s" → %s', (description, serviceId) => {
-    expect(matchPgService(description)?.id).toBe(serviceId);
-  });
-
-  it('returns null for generic allowances and real materials', () => {
-    expect(matchPgService('Provisional sum: contingencies')).toBeNull();
-    expect(matchPgService('PPC Surebuild Cement 42.5N 50kg')).toBeNull();
-    expect(matchPgService('')).toBeNull();
-  });
-});
-
-describe('estimatePgService', () => {
-  it('prices at the mid-point of the indicative range × qty', () => {
-    const est = estimatePgService('Provide chemical toilets', 4)!;
-    expect(est.rateZar).toBe((850 + 1500) / 2);
-    expect(est.totalZar).toBe(est.rateZar * 4);
-    expect(est.qty).toBe(4);
-  });
-
-  it('defaults a "sum" line (qty 0 / NaN) to a single billing unit', () => {
-    expect(estimatePgService('Site establishment', 0)!.qty).toBe(1);
-    expect(estimatePgService('Site establishment', NaN)!.qty).toBe(1);
-  });
-
-  it('labels the figure a B2B service estimate, never a retail price', () => {
-    const est = estimatePgService('Scaffolding to elevations', 100)!;
-    expect(est.basis).toContain('B2B site-services rate');
-    expect(est.basis).toContain('not a retail price');
-  });
-
-  it('returns null when no service family matches', () => {
-    expect(estimatePgService('Y12 rebar 6m', 10)).toBeNull();
+describe('pg-services — no ZAR rate book (Law 2)', () => {
+  it('exports no service-rate book or line estimator', () => {
+    expect(Object.keys(pgServices).sort()).toEqual(['spreadPgBalance']);
   });
 });
 

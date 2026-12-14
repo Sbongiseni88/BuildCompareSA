@@ -1,11 +1,13 @@
 import { createClient } from '@/utils/supabase/server'
 import { NextResponse } from 'next/server'
+import { resolveSafeNextPath } from '@/lib/safe-redirect'
 
 export async function GET(request: Request) {
     const { searchParams, origin } = new URL(request.url)
     const code = searchParams.get('code')
-    // if "next" is in param, use it as the redirect URL
-    const next = searchParams.get('next') ?? '/'
+    // "next" is untrusted: only a same-origin path survives, anything else
+    // (`@evil.com`, `//evil.com`, `/\evil.com`, ...) falls back to "/".
+    const next = resolveSafeNextPath(searchParams.get('next'), origin)
 
     if (code) {
         const supabase = await createClient()

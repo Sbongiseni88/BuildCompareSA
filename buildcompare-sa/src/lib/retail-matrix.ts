@@ -131,9 +131,8 @@ export function logMatrixNa(store: RetailStore, reason: RetailNaReason, query: s
 // The defensive surface is built around two helpers:
 //   1. `enforceNoFabrication` — actively downgrades any "ok" cell whose
 //      source isn't a verified per-store scrape (live or cached) to N/A.
-//      Use at every export boundary. Caller opts into estimate retention
-//      with `{ allowEstimates: true }` — that flag is the SINGLE legal
-//      bypass and is reserved for the explicit demo mode.
+//      Use at every export boundary. There is no bypass (Law 2: no
+//      demo-price flags).
 //   2. `detectMirrorAnomaly` — telemetry that fires when two stores
 //      report identical priceZar values, the signature of the historical
 //      "Cashbuild always wins" bias. Never throws — logs only — but pins
@@ -154,13 +153,6 @@ export function isScrapedQuote(q: RetailQuote): boolean {
 }
 
 export interface EnforceNoFabricationOptions {
-  /**
-   * When true, estimate-sourced quotes (`market-knowledge`,
-   * `ai-batch-estimate`) are left intact. This is the SOLE legal bypass
-   * and is reserved for the explicit demo mode (`DEMO_ESTIMATED_PRICES`).
-   * Production code paths must omit this flag.
-   */
-  allowEstimates?: boolean;
   /** Query string for the telemetry log when a cell is downgraded. */
   query?: string;
 }
@@ -178,8 +170,6 @@ export function enforceNoFabrication(
   matrix: RetailMatrix,
   opts: EnforceNoFabricationOptions = {},
 ): RetailMatrix {
-  if (opts.allowEstimates) return matrix;
-
   const sanitised = { ...matrix } as RetailMatrix;
   for (const store of RETAIL_STORES) {
     const q = sanitised[store];

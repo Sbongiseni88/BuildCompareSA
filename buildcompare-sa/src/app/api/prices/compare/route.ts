@@ -5,7 +5,6 @@ import { runAIChain } from '@/lib/ai-chain';
 import {
     SA_STORES,
     findProductKnowledge,
-    type ProductKnowledge,
     type StoreProfile,
 } from '@/data/sa-market-knowledge';
 import { priceCacheKey, readCachedMatrices } from '@/lib/price-cache';
@@ -102,12 +101,6 @@ interface CompareResponse {
     priceRange: { min: number; max: number };
     region: string;
     timestamp: string;
-    /**
-     * Single indicative mid-market estimate when NO store returned a real
-     * price (live or cached). Never expanded into a per-store spread —
-     * the client renders it as an unverified estimate, not a comparison.
-     */
-    indicativeEstimate: { priceZar: number; basis: string } | null;
 }
 
 // ── Title Case Helper ──────────────────────────────────────────────
@@ -344,65 +337,11 @@ async function quotesFromPriceCache(
     return quotes.sort((a, b) => a.price - b.price);
 }
 
-// ── STEP 4: Single indicative estimate (no verified store prices) ────────
-// Replaces the old fabricated 5-store fallbacks: the deterministic
-// `pricePosition` curve crowned Cashbuild on every line, and the LLM
-// "per-store estimate" was invented data wearing a price tag. When nothing
-// real exists, the response carries ONE labelled mid-market figure and the
-// store columns stay N/A.
-
-async function generateIndicativeEstimate(
-    query: ParsedQuery,
-    knowledge: ProductKnowledge | null,
-): Promise<{ priceZar: number; basis: string } | null> {
-    // Knowledge base midpoint first — deterministic, no AI call needed.
-    if (knowledge) {
-        const [minBase, maxBase] = knowledge.priceRange;
-        const brandInfo = query.brand
-            ? knowledge.brands.find(b => b.name.toLowerCase() === query.brand!.toLowerCase())
-            : null;
-        const brandMultiplier = brandInfo ? 1 + (brandInfo.tier * 0.1) : 1.0;
-        const gradeInfo = query.grade
-            ? knowledge.variants.find(v => v.name.toLowerCase().includes(query.grade!.toLowerCase()))
-            : null;
-        const gradeMultiplier = gradeInfo?.priceMultiplier || 1.0;
-        const raw = ((minBase + maxBase) / 2) * brandMultiplier * gradeMultiplier;
-        const priceZar = Math.round(Math.max(minBase * 0.9, Math.min(maxBase * 1.1, raw)) * 100) / 100;
-        return {
-            priceZar,
-            basis: `Indicative SA market range R${minBase}–R${maxBase} (${knowledge.category}); not store-verified.`,
-        };
-    }
-
-    // Otherwise one AI mid-market figure — explicitly NOT per-store.
-    const prompt = `You are a South African building materials pricing expert.
-The user is searching for: "${query.originalQuery}"
-
-Estimate ONE typical mid-market retail price in ZAR (2024-2026 SA hardware
-retail). Do NOT invent per-store price differences.
-
-Return JSON: { "typicalPrice": 95.00 }
-If you cannot price this item reliably, return { "typicalPrice": null }.`;
-
-    try {
-        const raw = await callAI(prompt);
-        const parsed = JSON.parse(raw);
-        const price = typeof parsed.typicalPrice === 'number' && parsed.typicalPrice > 0
-            ? Math.round(parsed.typicalPrice * 100) / 100
-            : null;
-        if (price == null) return null;
-        return { priceZar: price, basis: 'Single AI mid-market estimate; not store-verified.' };
-    } catch (err) {
-        console.error('Indicative estimate failed:', err);
-        return null;
-    }
-}
-
 // ── MAIN ROUTE ───────────────────────────────────────────────────────────
 
 export async function GET(request: Request) {
-    // Fans out live scrapes across all 5 stores and may pay for an AI
-    // indicative estimate. Verified callers only, on the tighter scraping band.
+    // Fans out live scrapes across all 5 stores and pays for AI extraction.
+    // Verified callers only, on the tighter scraping band.
     const auth = await requireUser();
     if (!auth.ok) return auth.response;
 
@@ -493,15 +432,11 @@ export async function GET(request: Request) {
         }
     }
 
-    // ── STEP 4: No verified prices anywhere → single indicative estimate ──
-    // Store columns stay empty/N/A. We never fabricate a per-store spread.
-    let indicativeEstimate: { priceZar: number; basis: string } | null = null;
+    // ── STEP 4: No verified prices anywhere → honest N/A ──
+    // Law 2: no figure is synthesised from the knowledge base or an LLM.
     if (allQuotes.length === 0) {
-        console.log('⚠️ No verified prices (live or cached). Returning single indicative estimate.');
-        indicativeEstimate = await generateIndicativeEstimate(query, knowledge ?? null);
-        marketInsight = indicativeEstimate
-            ? 'No store-verified prices yet for this item. The figure shown is a single indicative market estimate — supplier columns stay N/A until the daily price pipeline verifies them.'
-            : 'No store-verified prices found for this item, and no reliable estimate is available. Try a more specific product name.';
+        console.log('⚠️ No verified prices (live or cached). Returning N/A.');
+        marketInsight = 'No store-verified prices found for this item (N/A · awaiting a quote).';
     }
 
     // ── STEP 6: Sort, deduplicate, and prepare response ──
@@ -575,7 +510,6 @@ export async function GET(request: Request) {
         },
         region: regionLabel,
         timestamp: new Date().toISOString(),
-        indicativeEstimate,
     };
 
     // Cache

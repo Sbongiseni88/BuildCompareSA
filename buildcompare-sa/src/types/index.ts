@@ -114,20 +114,6 @@ export interface ComparisonResult {
     /** Industry-standard BoQ category (Masonry, Concrete, Electrical, …) classified from the description. */
     tenderCategory?: string;
     /**
-     * B2B site-operational service estimate for Preliminaries lines
-     * (mirrors BatchPriceResult.pgService). Indicative service rate with an
-     * audit basis — never a retail price.
-     */
-    pgService?: {
-        serviceId: string;
-        label: string;
-        unit: string;
-        rateZar: number;
-        qty: number;
-        totalZar: number;
-        basis: string;
-    } | null;
-    /**
      * Single indicative mid-market estimate (ZAR/unit) when no store-verified
      * price exists. Never a per-store spread — supplier columns stay N/A.
      */

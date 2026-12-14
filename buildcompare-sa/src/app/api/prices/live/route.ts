@@ -107,16 +107,14 @@ Return ONLY a valid JSON array of objects structured exactly like this:
     "url": "#",              // Put "#" since we just have text
     "inStock": true,
     "deliveryDays": 2,
-    "nameDetails": "Actual Product Name from Text",
-    "laborCostEstimate": 150.0 // Estimate the installation labor cost for this item in ZAR based on SA rates
+    "nameDetails": "Actual Product Name from Text"
   }
 ]
 
 CRITICAL RULES:
-1. "laborCostEstimate": Provide a realistic labor cost for installing this specific material.
-2. Prices and labor must be floats (123.45). Never strings.
-3. Do NOT hallucinate products. If the raw text does not contain any matching products and prices, return an EMPTY ARRAY: [].
-4. Ignore header noise like "My Cart", "Sign in", "Terms".
+1. "price" is copied from the text exactly as printed, as a float (123.45), never a string. If no price is printed for a product, leave that product out.
+2. Do NOT hallucinate products. If the raw text does not contain any matching products and prices, return an EMPTY ARRAY: [].
+3. Ignore header noise like "My Cart", "Sign in", "Terms".
 
 --- RAW WEB TEXT ---
 ${rawText}

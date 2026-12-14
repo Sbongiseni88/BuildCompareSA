@@ -14,7 +14,7 @@
 - **Create a free staging Supabase project** and add its keys to `.env.staging.local` when 005 asks.
 
 ## NOW
-- [003](003-security-and-law-fixes.md): Remove the price-inventing `/api/estimate`, the P&G rate book (Sev-1) + patch critical/high CVEs · `in-progress`
+- [003](003-security-and-law-fixes.md): Remove the price-inventing `/api/estimate`, the P&G rate book (Sev-1) + patch critical/high CVEs · `in-review`
 
 ## NEXT (foundation, in order: 003 → 002 → 004 → 017 → 005)
 - [002](002-docs-cleanup-and-skills.md): Salvage + delete old docs; write CLAUDE.md, README, docs/, 3 domain skills · `todo`
