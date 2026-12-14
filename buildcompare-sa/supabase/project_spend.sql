@@ -65,6 +65,13 @@ BEGIN
 END;
 $$;
 
+-- SECURITY DEFINER bypasses RLS, so this must not be reachable via PostgREST
+-- RPC (`/rest/v1/rpc/recalc_project_spend`): any caller could rewrite another
+-- tenant's `spent`. It is only called from the trigger function below (which
+-- is itself SECURITY DEFINER and runs as the owner, so it keeps EXECUTE) and
+-- from the backfill block at the end of this file (run by the owner).
+REVOKE EXECUTE ON FUNCTION public.recalc_project_spend(UUID) FROM PUBLIC, anon, authenticated;
+
 -- ── Trigger shim ────────────────────────────────────────────────────────
 -- Fires per row. On UPDATE a line can MOVE between projects, so both the old
 -- and the new project need recomputing.
