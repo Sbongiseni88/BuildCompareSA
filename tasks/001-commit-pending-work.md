@@ -1,5 +1,5 @@
 # 001: Pending work is reviewed, committed in logical commits and merged
-status: in-review
+status: in-progress
 owner: implementer
 branch: chore/001-commit-pending-work
 depends-on: none
@@ -29,3 +29,11 @@ on top of uncommitted work (decision L-04).
   until task 003 upgrades Next (critical advisory). (4) `project_spend.sql` / `notifications_dedupe.sql` / `policies.sql`
   are not yet applied anywhere tracked: 005 must capture what prod actually has.
   PR: https://github.com/Sbongiseni88/BuildCompareSA/pull/1 (opened 2026-12-14). Next: Reviewer, then Tester.
+- 2026-12-14 Reviewer: **CHANGES-REQUESTED**. To fix on this branch, then re-review:
+  1. BLOCKER CI: build step needs `NEXT_PUBLIC_SUPABASE_ANON_KEY` (secret missing) → use placeholder public values in CI; scraper job fails (`httpx` not installed) → drop the job (scraper retired, L-09); audit step → `continue-on-error` until 003.
+  2. BLOCKER open redirect in `login/page.tsx` `resolveNextPath`: `/\evil.com` and `/%09/evil.com` pass → parse with `new URL(raw, origin)` and require same origin; add a test.
+  3. Dashboard budget-alert `upsert(onConflict 'user_id,title')` can't target the partial unique index (42P10) → plain insert, treat 23505 as success.
+  4. `recalc_project_spend` SECURITY DEFINER is callable via RPC by anyone → `REVOKE EXECUTE ... FROM PUBLIC, anon, authenticated`.
+  5. Revert `adbaadf` (4th row removes rounding drift from the test).
+  6. Low: `/api/prices/compare` on the 10/min band drops results for >10-item searches (PriceSearchHub, deleted in 004) → note only.
+  Deferred to 003: `auth/callback/route.ts` unvalidated `next` (`next=@evil.com`).
