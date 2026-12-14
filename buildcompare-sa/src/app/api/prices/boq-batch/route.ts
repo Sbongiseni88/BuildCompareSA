@@ -11,14 +11,19 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { Material } from '@/types';
-import { checkRateLimit, getRateLimitHeaders, getClientIP } from '@/lib/rate-limit';
+import { requireUser } from '@/lib/api-auth';
+import { checkRateLimit, getRateLimitHeaders } from '@/lib/rate-limit';
 import { resolveBatchPrices, type BatchResolveResult } from '@/lib/batch-price-resolver';
 
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
-    const clientIP = getClientIP(req);
-    const rateLimitResult = checkRateLimit(clientIP, 'default');
+    // Batch resolution fans out to live scrapes and a batched AI call —
+    // both privileged. Verified callers only, keyed by user for the limiter.
+    const auth = await requireUser();
+    if (!auth.ok) return auth.response;
+
+    const rateLimitResult = checkRateLimit(auth.user.id, 'default');
 
     if (!rateLimitResult.success) {
         return NextResponse.json(

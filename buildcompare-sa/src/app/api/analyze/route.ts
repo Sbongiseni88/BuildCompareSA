@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { checkRateLimit, getRateLimitHeaders, getClientIP } from '@/lib/rate-limit';
+import { requireUser } from '@/lib/api-auth';
+import { checkRateLimit, getRateLimitHeaders } from '@/lib/rate-limit';
 import { getDeepseekClient, checkDeepseekConfigured } from '@/lib/deepseek';
 import { groqClient, isGroqConfigured } from '@/lib/groq';
 import {
@@ -70,8 +71,13 @@ async function runBoqCompletion(prompt: string): Promise<string> {
 // ─── Route handler ────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
-    const clientIP = getClientIP(req);
-    const rateLimitResult = checkRateLimit(clientIP, 'default');
+    // Auth BEFORE rate limiting: an anonymous caller must never reach the
+    // xlsx/PDF parsers or the paid AI chain, and authenticated identity is a
+    // far better rate-limit key than a spoofable forwarded IP.
+    const auth = await requireUser();
+    if (!auth.ok) return auth.response;
+
+    const rateLimitResult = checkRateLimit(auth.user.id, 'default');
 
     if (!rateLimitResult.success) {
         return NextResponse.json(

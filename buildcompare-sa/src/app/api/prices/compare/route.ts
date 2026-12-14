@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { requireUser } from '@/lib/api-auth';
+import { checkRateLimit, getRateLimitHeaders } from '@/lib/rate-limit';
 import { runAIChain } from '@/lib/ai-chain';
 import {
     SA_STORES,
@@ -7,6 +9,7 @@ import {
     type StoreProfile,
 } from '@/data/sa-market-knowledge';
 import { priceCacheKey, readCachedMatrices } from '@/lib/price-cache';
+import { TtlCache } from '@/lib/ttl-cache';
 import { matchCatalogueProduct } from '@/lib/catalogue-match';
 import { RETAIL_STORES } from '@/lib/retail-matrix';
 
@@ -47,8 +50,12 @@ const LOCATION_PRESETS: Record<string, { lat: number; lng: number }> = {
 };
 
 // ── Cache ────────────────────────────────────────────────────────────────
-const COMPARE_CACHE: Record<string, { timestamp: number; data: any }> = {};
-const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+// Bounded: keyed on query + resolved coords + radius, which is effectively
+// unbounded input, so an uncapped object here leaked for the process lifetime.
+const COMPARE_CACHE = new TtlCache<CompareResponse>({
+    ttlMs: 60 * 60 * 1000, // 1 hour
+    maxEntries: 500,
+});
 
 // ── Types ────────────────────────────────────────────────────────────────
 interface ParsedQuery {
@@ -394,6 +401,19 @@ If you cannot price this item reliably, return { "typicalPrice": null }.`;
 // ── MAIN ROUTE ───────────────────────────────────────────────────────────
 
 export async function GET(request: Request) {
+    // Fans out live scrapes across all 5 stores and may pay for an AI
+    // indicative estimate. Verified callers only, on the tighter scraping band.
+    const auth = await requireUser();
+    if (!auth.ok) return auth.response;
+
+    const rateLimitResult = checkRateLimit(auth.user.id, 'scraping');
+    if (!rateLimitResult.success) {
+        return NextResponse.json(
+            { error: 'Scraping rate limit exceeded. Please wait before trying again.' },
+            { status: 429, headers: getRateLimitHeaders(rateLimitResult) }
+        );
+    }
+
     const { searchParams } = new URL(request.url);
     const rawQuery = searchParams.get('q');
     const latParam = searchParams.get('lat') ? parseFloat(searchParams.get('lat')!) : undefined;
@@ -424,9 +444,9 @@ export async function GET(request: Request) {
     // location-specific too) and on the radius, which filters the result set.
     const coordKey = hasCoords ? `${resolvedLat!.toFixed(2)}_${resolvedLng!.toFixed(2)}_r${radiusKm}` : 'nocoords';
     const cacheKey = `compare_${rawQuery.toLowerCase().replace(/[^a-z0-9]/g, '')}_${coordKey}`;
-    const cached = COMPARE_CACHE[cacheKey];
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-        return NextResponse.json({ ...cached.data, cached: true });
+    const cached = COMPARE_CACHE.get(cacheKey);
+    if (cached) {
+        return NextResponse.json({ ...cached, cached: true });
     }
 
     console.log(`\n🔍 PRICE COMPARE AGENT: "${rawQuery}" region=${regionLabel} coords=${resolvedLat},${resolvedLng} radius=${radiusKm}km`);
@@ -559,7 +579,7 @@ export async function GET(request: Request) {
     };
 
     // Cache
-    COMPARE_CACHE[cacheKey] = { timestamp: Date.now(), data: response };
+    COMPARE_CACHE.set(cacheKey, response);
 
     console.log(`✅ Returning ${inRange.length} quotes. Cheapest: ${cheapest?.storeName} @ R${cheapest?.price}`);
     return NextResponse.json(response);

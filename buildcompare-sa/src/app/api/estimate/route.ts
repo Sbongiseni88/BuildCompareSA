@@ -1,8 +1,13 @@
 import { NextResponse } from 'next/server';
 
+import { requireUser } from '@/lib/api-auth';
 import { getDeepseekClient, checkDeepseekConfigured } from '@/lib/deepseek';
 
 export async function GET(request: Request) {
+    // Paid DeepSeek inference — verified callers only.
+    const auth = await requireUser();
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const query = searchParams.get('q');
 
@@ -33,7 +38,6 @@ Return a JSON object with exactly these three keys:
 ONLY RETURN VALID JSON. Nothing else.`;
 
     let rawResponse = '{}';
-    let success = false;
 
     if (isConfigured) {
         try {
@@ -46,7 +50,6 @@ ONLY RETURN VALID JSON. Nothing else.`;
                 response_format: { type: 'json_object' },
             });
             rawResponse = chatCompletion.choices[0]?.message?.content || '{}';
-            success = true;
         } catch (err: any) {
             console.error('DeepSeek Estimation Error:', err.message);
             return NextResponse.json({

@@ -1,11 +1,25 @@
 /**
- * Rate Limiter using Sliding Window Algorithm
- * 
- * This module provides rate limiting functionality to protect API endpoints,
- * especially the scraping engine, from abuse and to avoid IP blocks from retailer sites.
- * 
- * POPIA Compliance Note: This rate limiter only stores IP addresses and request counts
- * temporarily in memory. No personal data is persisted.
+ * Fixed-window rate limiter.
+ *
+ * Protects API endpoints — especially the scraping engine — from abuse and
+ * from getting our IP blocked by retailer sites.
+ *
+ * ── SCOPE AND ITS LIMITS (read before relying on this) ──────────────────
+ * The store is process-local. On a serverless host each concurrent instance
+ * keeps its own Map, so the effective ceiling is `maxRequests × live
+ * instances`, and a cold start resets a caller's window. This is therefore
+ * BEST-EFFORT burst control, not a quota system.
+ *
+ * That is an acceptable trade only because it is no longer the sole line of
+ * defence: every route now calls `requireUser()` first, so a caller must hold
+ * a real account, and the limiter keys on the authenticated user id rather
+ * than a spoofable `x-forwarded-for` value. A hard cross-instance quota needs
+ * shared state (Redis/Upstash, or a Postgres counter table) — deliberately
+ * not introduced here, since it would add a network round trip to every
+ * request and new infrastructure to operate.
+ *
+ * POPIA note: only an opaque identifier (user id) and a request count are
+ * held, in memory, for at most one window. Nothing is persisted.
  */
 
 interface RateLimitEntry {
@@ -13,38 +27,62 @@ interface RateLimitEntry {
     resetTime: number
 }
 
-
-// In-memory store (for production, consider Redis)
 const rateLimitStore = new Map<string, RateLimitEntry>()
 
-// Cleanup old entries periodically
-setInterval(() => {
-    const now = Date.now()
-    for (const [key, entry] of rateLimitStore.entries()) {
-        if (now > entry.resetTime) {
-            rateLimitStore.delete(key)
-        }
-    }
-}, 60000) // Clean up every minute
+/**
+ * Hard ceiling on tracked keys.
+ *
+ * The previous implementation swept the store from a module-scope
+ * `setInterval`. That is unreliable in a serverless runtime (timers are not
+ * guaranteed to fire between invocations, and a live handle can hold an
+ * instance open), so the store could grow without bound. Expiry is now
+ * enforced lazily on read plus an opportunistic sweep on insert, and this cap
+ * makes unbounded growth impossible even if both are somehow starved.
+ */
+const MAX_TRACKED_KEYS = 10_000
 
 /**
- * Default rate limit configurations for different endpoint types
+ * Drop expired entries. Called only when inserting a NEW key, so the cost is
+ * amortised across the window rather than paid on every request.
+ */
+function sweepExpired(now: number): void {
+    for (const [key, entry] of rateLimitStore) {
+        if (now > entry.resetTime) rateLimitStore.delete(key)
+    }
+}
+
+/**
+ * Last-resort eviction when a sweep did not free enough room — e.g. a flood of
+ * distinct identifiers inside a single window. Map iterates in insertion
+ * order, so this drops the oldest-seen keys first.
+ */
+function evictOldest(targetSize: number): void {
+    for (const key of rateLimitStore.keys()) {
+        if (rateLimitStore.size <= targetSize) return
+        rateLimitStore.delete(key)
+    }
+}
+
+/**
+ * Rate limit bands.
+ *
+ * There is intentionally NO `auth` band. One existed, allowing 5 attempts per
+ * 15 minutes, but nothing ever referenced it: sign-in, sign-up and password
+ * reset all go from the browser straight to Supabase Auth, which applies its
+ * own throttling. Keeping the unused config implied brute-force protection
+ * that this module was not actually providing.
  */
 export const RATE_LIMIT_CONFIGS = {
-    // General API endpoints
+    // General API endpoints.
     default: {
         windowMs: 60 * 1000,    // 1 minute
         maxRequests: 100,       // 100 requests per minute
     },
-    // Scraping endpoints - more restrictive to avoid retailer IP blocks
+    // Scraping and AI-fanout endpoints — deliberately tight, both to control
+    // spend and to avoid tripping retailer bot defences.
     scraping: {
         windowMs: 60 * 1000,    // 1 minute
         maxRequests: 10,        // 10 requests per minute (very conservative)
-    },
-    // Auth endpoints - prevent brute force
-    auth: {
-        windowMs: 15 * 60 * 1000, // 15 minutes
-        maxRequests: 5,           // 5 attempts per 15 minutes
     },
 } as const
 
@@ -74,6 +112,14 @@ export function checkRateLimit(
 
     // If no entry exists or window has passed, create new entry
     if (!entry || now > entry.resetTime) {
+        // Opportunistic housekeeping, paid only when a window opens.
+        if (!entry && rateLimitStore.size >= MAX_TRACKED_KEYS) {
+            sweepExpired(now)
+            if (rateLimitStore.size >= MAX_TRACKED_KEYS) {
+                evictOldest(Math.floor(MAX_TRACKED_KEYS * 0.9))
+            }
+        }
+
         entry = {
             count: 1,
             resetTime: now + config.windowMs,
