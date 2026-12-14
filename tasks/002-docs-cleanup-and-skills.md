@@ -1,6 +1,6 @@
 # 002: Agents find only current truth in the repo
-status: todo
-owner: implementer
+status: in-review
+owner: reviewer
 branch: chore/002-docs-cleanup
 depends-on: 001
 
@@ -21,3 +21,14 @@ workflow. Agents treat any .md as instructions. Decisions L-25 to L-31.
 - [ ] A fresh agent asked "how are prices sourced?" answers "supplier quotes" from the repo alone.
 
 ## Notes / log
+- 2026-12-14 Implementer: PR #3 (https://github.com/Sbongiseni88/BuildCompareSA/pull/3), branch `chore/002-docs-cleanup` from `3bb64a3`.
+  Read every listed file, then: added `CLAUDE.md`, merged `README.md`, `docs/ARCHITECTURE.md`, `docs/POPIA.md`;
+  wrote `.claude/skills/{boq-parsing,bccei-labour,quote-pricing}` from the current code (old `.agent/skills/` deleted);
+  moved the feedback SQL to `buildcompare-sa/supabase/feedback.sql`; deleted all listed files; owner skill section 8 now past tense.
+  The PR has the one-line-per-file salvage table. Checks: tsc clean, jest 333/333 (17 suites), eslint 0 errors (56 warnings),
+  `find . -name "*.md"` lists only living docs, `tasks/`, `.claude/skills/`. No `src/` changes.
+  Notes: only 12 `*.py` scripts existed (task said 13). Not on the list, left for 004 (DECISIONS row): `builders.html`,
+  `cashbuild.html`, `scratch.js`, `test-lucide.js`, `test-script-skipped.js`; `src/` comments citing `.agent/` / `team_standards.md`.
+  Not done here: the "fresh agent answers 'supplier quotes'" proof is for the Tester.
+  Founder questions surfaced in `docs/POPIA.md` (PM to list under Open if wanted): DeepSeek (China) receiving quote text in 008,
+  prod Supabase region, signup privacy notice, in-app account deletion, privacy contact address.

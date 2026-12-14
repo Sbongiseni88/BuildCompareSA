@@ -1,93 +1,74 @@
 # BuildCompare SA
 
-B2B SaaS platform for South African construction contractors bidding on government tenders. Upload a Bill of Quantities, get a tender-grade sourcing file: live retail prices across five major SA suppliers.
+A B2B tool for South African SME contractors bidding on government tenders.
 
-## Who it's for
+The contractor uploads a **Bill of Quantities (BoQ)** and the **quotes their suppliers sent them**. The app
+matches quote lines to BoQ lines, adds BCCEI-regulated labour, checks the contractor's CIDB grade, applies
+their markup, and exports a **tender-ready sourcing file**. Any line no supplier has quoted on shows
+**N/A · Awaiting quote** and goes into an **RFQ** the contractor sends out.
 
-Professional contractors — civil, residential, light commercial — who need:
+Every price in the product comes from a real supplier quote and can be traced back to it. The AI reads
+documents and proposes matches; it never sets a price.
 
-- A defensible **material cost matrix** spanning Builders Warehouse, Cashbuild, Leroy Merlin, BUCO, and Build it
-- **BCCEI-compliant labour rates** that survive a Department of Employment and Labour audit
-- A repeatable workflow from BoQ in → priced Excel out, without re-keying line items five times
+## Status
 
-## What it does
-
-| Capability | Surface |
-|------------|---------|
-| BoQ ingestion (Excel / PDF / image) | `src/app/api/analyze` — DeepSeek-extracted line items, preserved descriptions, fixed 8-category taxonomy |
-| Live price comparison | `src/app/api/prices/compare` — Browserbase-scraped HTML → DeepSeek structured extraction, 5-store symmetric matrix |
-| Batch BoQ pricing | `src/app/api/prices/boq-batch` — parallel resolution against market knowledge + AI estimator with disk-backed cache |
-| BCCEI labour pricing | `src/lib/bccei/labour.ts` — 2025/2026 Task Grade table, category → grade defaults, audit trace per line item |
-| Tender-grade Excel export | "Download Sourcing File" / "Save Report" — 13-column matrix with executive summary in rows 1–5 |
+Being rebuilt around supplier quotes (v1 goal: demo-ready on a real SAPS BoQ with real quotes). The app
+in production today still carries consumer-era screens and an old retail-price path that are being
+removed. See [`tasks/BOARD.md`](tasks/BOARD.md) for what is in flight and
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how the system works right now.
 
 ## Stack
 
-- **Next.js 16** (App Router) + **React 19** + **TypeScript** + **Tailwind v4**
-- **Supabase** (auth via `@supabase/ssr`, Postgres with RLS)
-- **DeepSeek** as canonical LLM, accessed via the OpenAI-compatible SDK; **Groq** kept as a graceful fallback only
-- **Browserbase** (cloud headless Chromium) for retail price scraping, fronted by the `scraper/` Python microservice
-- **`xlsx`** for sourcing-file generation, **`jspdf`** for printable summaries
+- **Next.js 16** (App Router), **React 19**, TypeScript, Tailwind v4, in `buildcompare-sa/`
+- **Supabase**: auth (`@supabase/ssr`) and Postgres with row-level security
+- **DeepSeek** (`deepseek-chat`, via the OpenAI-compatible `openai` SDK) with **Groq** as fallback, used
+  only to read documents and propose matches
+- **`xlsx`** (SheetJS CDN build) for spreadsheets, **`jspdf`** for the RFQ PDF
+- Hosted on **Vercel** (project root directory: `buildcompare-sa`)
 
-Removed in the tender-pivot refactor: standalone Python `backend/`, ChromaDB RAG, Google Gemini, direct OpenAI API usage, the AI Concierge chatbot, and WhatsApp share buttons.
+## Run it locally
 
-## Getting started
-
-### Production
-
-Visit the live application: [https://buildcomparre-git-main-sibongiseni-dubazanes-projects.vercel.app/login](https://buildcomparre-git-main-sibongiseni-dubazanes-projects.vercel.app/login)
-
-### Local development
+Requirements: Node.js 20+ (CI uses 20), npm.
 
 ```bash
-cp .env.example .env.local
-# Set DEEPSEEK_API_KEY (required), BROWSERBASE_API_KEY (live pricing),
-# and NEXT_PUBLIC_SUPABASE_URL/NEXT_PUBLIC_SUPABASE_ANON_KEY (auth + project storage).
-
-npm install
-npm run dev
+cd buildcompare-sa
+npm ci
+# create .env.local (it is gitignored) with:
+#   NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co     required (auth + data)
+#   NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon key>                   required
+#   DEEPSEEK_API_KEY=<key>                                      required for BoQ reading
+#   GROQ_API_KEY=<key>                                          optional fallback
+npm run dev   # http://localhost:3000, then sign up / sign in
 ```
 
-Visit [http://localhost:3000](http://localhost:3000) and sign in. A demo BoQ lives in the repo root (`builders.html`, `cashbuild.html` capture corpus).
+Without the Supabase variables every API route answers 401 (it fails closed on purpose). Without any AI
+key, BoQ upload returns a clear "no AI provider" error rather than made-up data.
 
-### Running the scraper microservice
+Database SQL currently lives as loose files in `buildcompare-sa/supabase/` (run in the Supabase SQL
+editor). Task 005 replaces them with versioned migrations and a staging project.
 
-The Next.js routes call `scraper/main.py` (default port 8001) for live HTML. To run it locally:
-
-```bash
-cd scraper
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-playwright install chromium  # only the first time
-uvicorn scraper.main:app --port 8001
-```
-
-Set `BROWSERBASE_API_KEY` and `BROWSERBASE_PROJECT_ID` in `.env.local` to use cloud headless Chromium instead of the local browser — strongly recommended for parallel scraping load.
-
-## Project conventions
-
-- Provider chain is mandatory: every AI call site must try **DeepSeek → Groq → throw**. Never silently swallow a provider failure.
-- The 5-supplier matrix is symmetric. A failed store returns `N/A` — never mirror another store's value.
-- Labour estimates resolve only through `src/lib/bccei/labour.ts` so each figure is traceable to a published BCCEI Task Grade.
-- Typography is contractor-friendly: no `font-light` / `font-thin` anywhere. Minimum weight is `font-medium`.
-
-Full rules: [`.agent/rules/team_standards.md`](.agent/rules/team_standards.md).
-Tender-pivot history and milestones: [`.agent/tender_pivot_plan.md`](.agent/tender_pivot_plan.md).
-
-## Scripts
+## Commands (from `buildcompare-sa/`)
 
 | Command | Purpose |
-|---------|---------|
-| `npm run dev` | Local dev server (port 3000) |
-| `npm run build` | Production build |
-| `npm run start` | Run the production build |
-| `npm test` | Jest test suite |
-| `npm run lint` | ESLint |
+|---|---|
+| `npm run dev` | Dev server on port 3000 |
+| `npm run build` / `npm run start` | Production build / run it |
+| `npm test` | Jest suite |
+| `npx tsc --noEmit` | Typecheck |
+| `npx eslint src/` | Lint the app code |
+
+## Working on this repo
+
+Development is run by Claude agents under the rules in
+[`.claude/skills/buildcompare-owner/SKILL.md`](.claude/skills/buildcompare-owner/SKILL.md) (start there,
+or at [`CLAUDE.md`](CLAUDE.md)). Privacy notes for stored contractor data: [`docs/POPIA.md`](docs/POPIA.md).
 
 ## Compliance notes
 
-- BCCEI wage figures encoded in `src/lib/bccei/wages.ts` are sourced from the BCCEI Industry Circular dated 08 August 2025. They are subject to ministerial promulgation. The UI surfaces this caveat.
-- POPIA notes: [`POPIA_COMPLIANCE.md`](POPIA_COMPLIANCE.md).
-- Deployment guide: [`DEPLOYMENT_GUIDE.md`](DEPLOYMENT_GUIDE.md).
+- BCCEI wages in `buildcompare-sa/src/lib/bccei/wages.ts` come from the Wage & Task Grade Collective
+  Agreement, Gazette 54030 No. R. 7045 (effective 2 February 2026 to 31 August 2028). The UI shows the
+  caveat that site-specific agreements may supersede them.
+- CIDB tender-value limits in `src/lib/cidb.ts` are revised periodically; confirm before a bid.
 
 ## License
 

@@ -1,5 +1,11 @@
--- FEEDBACK TABLE
--- Run this in your Supabase SQL Editor to enable the new feedback system.
+-- ============================================================
+-- feedback: in-app "Send Feedback" submissions (src/components/FeedbackModal.tsx).
+--
+-- Moved here from the root SUPABASE_FEEDBACK.md in task 002 so all SQL lives
+-- in supabase/. Task 005 replaces these loose files with a baseline migration
+-- pulled from production; until then this is the reference copy.
+-- Idempotent except for CREATE POLICY (drop first if re-running).
+-- ============================================================
 
 CREATE TABLE IF NOT EXISTS public.feedback (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -8,18 +14,16 @@ CREATE TABLE IF NOT EXISTS public.feedback (
     rating INTEGER CHECK (rating >= 0 AND rating <= 5),
     type TEXT CHECK (type IN ('bug', 'suggestion', 'praise', 'other')) DEFAULT 'suggestion',
     message TEXT NOT NULL,
-    metadata JSONB, -- Stores screen size, browser info, etc.
+    metadata JSONB, -- screen size, browser info, etc.
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- ENABLE RLS
 ALTER TABLE public.feedback ENABLE ROW LEVEL SECURITY;
 
--- ALLOW ANY LOGGED IN USER (OR ANONYMOUS) TO INSERT FEEDBACK
+-- Anyone (signed in or not) may submit feedback.
 CREATE POLICY "Enable insert for all users" ON public.feedback
     FOR INSERT WITH CHECK (true);
 
--- ONLY ADMINS (OR YOU) SHOULD VIEW FEEDBACK (Optional: restrict to your UID)
--- For now, let's keep it restricted so users can't see each other's feedback.
+-- Only the service role can read feedback, so users never see each other's.
 CREATE POLICY "Only authorized users can view feedback" ON public.feedback
     FOR SELECT USING (auth.role() = 'service_role');
