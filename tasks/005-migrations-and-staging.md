@@ -20,3 +20,4 @@ versioned migrations and a staging project. Today schema lives in loose `.sql` f
 - [ ] A no-op test migration goes staging → prod with a backup taken, and is visible in both projects' migration history.
 
 ## Notes / log
+- 2026-12-14 PM: prod Supabase (free tier) was found **paused** for inactivity on 2026-12-14 (NXDOMAIN until the founder restored it). Right after resume, signup failed twice (CORS, then GoTrue 500 "Database error finding user") before working ~45 s later. Plan for this: document keeping the demo project awake (or note the plan limit) and give staging the same caveat.
