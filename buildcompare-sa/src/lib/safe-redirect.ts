@@ -2,44 +2,59 @@
  * Turn an untrusted `?next=` value into a same-origin path, or the fallback.
  *
  * String-prefix checks ("starts with / but not //") are not enough: the URL
- * parser treats `\` as `/` and strips tabs/newlines, so values such as
- * `/\evil.com` or `/<TAB>/evil.com` pass a prefix check and still navigate
- * off-site. Instead we let the real URL parser resolve the value against our
- * own origin and accept it only if the result is still on that origin.
+ * parser treats `\` as `/`, strips tabs/newlines and removes `.`/`..`
+ * segments, so values such as `/\evil.com`, `/<TAB>/evil.com` or
+ * `/x/..//evil.com` pass a prefix check and still navigate off-site. Instead
+ * we let the real URL parser resolve the value against our own origin.
  *
- * The parser's normalised path is checked again before it is returned:
- * removing `.`/`..` segments can produce a `//host` path from a same-origin
- * input.
- *
- * The value is also checked once percent-decoded, so an encoded variant
- * (`/%09/evil.com`) cannot turn into an off-site URL if something downstream
- * decodes it again.
+ * A value is accepted only if the path we would return:
+ *   - is still on our origin and does not start with `//` or `/\`, and
+ *   - stays on our origin when percent-decoded once (so `/%2F/evil.com`
+ *     cannot become `//evil.com` if something downstream decodes it), and
+ *   - is a fixed point: validating the returned path again yields the same
+ *     path. Without this, normalisation can manufacture an unsafe string from
+ *     a safe-looking input (`/x/../%2F/evil.com` -> `/%2F/evil.com`).
  *
  * Pure (origin is injected) so it can be unit-tested without a browser.
  */
 export function resolveSafeNextPath(
-    raw: string | null | undefined,
+    raw: unknown,
     origin: string,
     fallback = '/',
 ): string {
-    if (!raw || !raw.startsWith('/')) return fallback;
+    const candidate = validate(raw, origin);
+    if (candidate === null) return fallback;
+    if (validate(candidate, origin) !== candidate) return fallback;
+    return candidate;
+}
 
-    const resolved = sameOriginUrl(raw, origin);
-    if (!resolved) return fallback;
+/** The normalised same-origin path for `value`, or null if it is unsafe. */
+function validate(value: unknown, origin: string): string | null {
+    if (typeof value !== 'string' || !value.startsWith('/')) return null;
+    if (!isSafeOnce(value, origin)) return null;
 
-    const decoded = safeDecode(raw);
-    if (decoded !== raw && !sameOriginUrl(decoded, origin)) return fallback;
+    const resolved = sameOriginUrl(value, origin);
+    if (!resolved) return null;
 
     const result = `${resolved.pathname}${resolved.search}${resolved.hash}`;
-
-    // Dot-segment removal can turn a same-origin input into a path that
-    // starts with `//` (e.g. `/x/..//evil.com` -> `//evil.com`), which the
-    // browser then reads as protocol-relative. Reject those, and as defence
-    // in depth re-resolve the string we hand back and require our origin.
-    if (result.startsWith('//') || result.startsWith('/\\')) return fallback;
-    if (!sameOriginUrl(result, origin)) return fallback;
+    if (!isSafeOnce(result, origin)) return null;
 
     return result;
+}
+
+/** Same-origin both as given and after one percent-decode, with no `//host` path. */
+function isSafeOnce(value: string, origin: string): boolean {
+    if (value.startsWith('//') || value.startsWith('/\\')) return false;
+
+    const url = sameOriginUrl(value, origin);
+    if (!url || url.pathname.startsWith('//')) return false;
+
+    const decoded = safeDecode(value);
+    if (decoded === value) return true;
+    if (decoded.startsWith('//') || decoded.startsWith('/\\')) return false;
+
+    const decodedUrl = sameOriginUrl(decoded, origin);
+    return decodedUrl !== null && !decodedUrl.pathname.startsWith('//');
 }
 
 function sameOriginUrl(value: string, origin: string): URL | null {
