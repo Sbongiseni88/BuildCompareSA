@@ -1,0 +1,91 @@
+name: CI
+
+# NOTE ON LOCATION: this file must live at <repo-root>/.github/workflows/.
+# It previously sat at buildcompare-sa/.github/workflows/ci.yml, where GitHub
+# Actions never reads it — so CI silently never ran. The `working-directory:
+# ./buildcompare-sa` below is what makes the repo-root location correct.
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    types: [opened, synchronize]
+
+# The standalone Python FastAPI backend (and its CI job) was removed in the
+# tender-pivot refactor. The only surviving Python service is scraper/, which
+# drives real headless browsers and so has no full CI gate — but it does get
+# an import/syntax check below, which is cheap and catches the common break.
+jobs:
+  frontend:
+    name: Frontend (Next.js)
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./buildcompare-sa
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Setup Node.js environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: ./buildcompare-sa/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check Linting
+        run: npm run lint
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Run Jest Tests
+        run: npm test
+
+      # `tsc --noEmit` does NOT catch Next.js-specific build failures (server/
+      # client boundary violations, bad route exports, unresolved server-only
+      # imports). Without this step those ship green and break in production.
+      - name: Production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: npm run build
+
+      # Fails the build on a known-exploitable direct dependency. Advisory-only
+      # for anything below high so routine transitive noise doesn't block work.
+      - name: Dependency audit (high and above)
+        run: npm audit --omit=dev --audit-level=high
+
+  scraper:
+    name: Scraper (Python)
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./buildcompare-sa
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # No browser install and no network: this only proves every module still
+      # parses and imports, which is what actually regresses when the TS side
+      # is refactored around it.
+      - name: Byte-compile all scraper modules
+        run: python -m compileall -q scraper
+
+      - name: Check the pipeline CLI still loads
+        run: python -m scraper.pipeline --help
