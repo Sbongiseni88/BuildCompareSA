@@ -21,3 +21,11 @@ on top of uncommitted work (decision L-04).
 - [ ] Running app: a logged-out request to each `/api/*` route returns 401; a logged-in user can still run a BoQ.
 
 ## Notes / log
+- 2026-12-14 (PM): branch `chore/001-commit-pending-work`, 11 local commits. Read the full diff first; nothing dropped.
+  Checks on the branch: tsc 0 errors · jest 303/303 (16 suites) · eslint 0 errors / 56 warnings · `next build` passes.
+  Reviewer: (1) `adbaadf` adds a 4th row to the P&G "rounding drift" test so 100 now divides evenly and the test no
+  longer tests drift: likely revert. (2) The stale `buildcompare-sa/.github/workflows/ci.yml` deletion landed in
+  `452e088` (gitignore commit) instead of the ci commit `7392084`. (3) New CI `npm audit --audit-level=high` will fail
+  until task 003 upgrades Next (critical advisory). (4) `project_spend.sql` / `notifications_dedupe.sql` / `policies.sql`
+  are not yet applied anywhere tracked: 005 must capture what prod actually has.
+  Not done yet: push + PR (waiting on founder approval for pushing to GitHub).
