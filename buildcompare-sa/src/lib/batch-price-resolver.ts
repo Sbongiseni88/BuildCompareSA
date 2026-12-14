@@ -28,7 +28,6 @@ import {
     ELECTRICAL_SPECIALIST_STORES,
     blankMatrix,
     assertSymmetric,
-    cheapestQuote,
     enforceNoFabrication,
     detectMirrorAnomaly,
     isScrapedQuote,
@@ -60,6 +59,7 @@ function resolveTenderCategory(material: Material): BoqCategory {
     return mapLegacyToTenderCategory(material.category || 'other');
 }
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
 // ── Cache Settings ───────────────────────────────────────────────────────────
@@ -74,7 +74,21 @@ interface CachedBatchResult {
 const AI_RESOLVED_CACHE = new Map<string, CachedBatchResult>();
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 
-const cacheDir = path.join(process.cwd(), '.next', 'cache');
+/**
+ * Where the warm AI-estimate cache is persisted between invocations.
+ *
+ * This previously wrote into `.next/cache`, i.e. the BUILD OUTPUT directory.
+ * Two problems: it treated a build artifact as a runtime data store (so a
+ * rebuild or `.next` clean silently wiped it), and on Vercel/Lambda the
+ * deployment filesystem is read-only, so every write threw and was swallowed
+ * by the catch below — the cache never persisted in production at all.
+ *
+ * `os.tmpdir()` is the one writable location on those platforms (/tmp), and is
+ * the correct home for regenerable scratch data. It is per-instance and
+ * ephemeral, which matches what this cache actually is: a best-effort warm
+ * start, never a source of truth.
+ */
+const cacheDir = path.join(os.tmpdir(), 'buildcompare-cache');
 const cacheFilePath = path.join(cacheDir, 'ai-prices-cache.json');
 
 function loadCacheFromFile() {
@@ -391,25 +405,31 @@ function bcceiForMaterial(material: Material): BatchPriceResult['bccei'] {
     };
 }
 
-// ── Demo estimated per-store spread ──────────────────────────────────────────
+// ── Demo estimated per-store spread (Sev-1 quarantine, OFF by default) ───────
 
 /**
- * DEMO MODE. When enabled (default), an indicative mid-market estimate is
- * expanded into a believable per-store spread so the price search and Excel
- * export populate for SMME demos instead of showing all-N/A.
+ * DEMO MODE.
  *
- * These are clearly ESTIMATES, NOT scraped prices. Crucially the spread is
- * NOT the old deterministic `pricePosition` curve (which crowned Cashbuild on
- * every line): each store's offset is dominated by a per-(item,store)
- * deterministic jitter, so the cheapest supplier varies line to line.
+ * When enabled, an indicative mid-market estimate is expanded into a
+ * synthesized per-store spread so the price search and Excel export populate
+ * for SMME demos instead of showing all-N/A. These values are NOT scraped
+ * prices, never traceable to a retailer, and they were the root cause of the
+ * "system serves fabricated quotes as if real" Sev-1 integrity violation
+ * flagged in the pricing-loop truth-establishment brief.
  *
- * Real prices always win: the warm price_cache (pipeline-scraped) is checked
- * BEFORE this path, so once live scraping lands these estimates only fill the
- * gaps. Set `DEMO_ESTIMATED_PRICES=false` to restore strict N/A behaviour.
+ * Defaults to **OFF**. The flag is opt-in only — set `DEMO_ESTIMATED_PRICES=true`
+ * (or `=1`) to re-enable the synthesized spread for a controlled demo run.
+ * Any other value (unset, empty, "false", "0", anything else) keeps the
+ * loop strictly truthful: cache → market-knowledge → honest N/A with a
+ * single labelled indicative estimate alongside.
+ *
+ * The strict path NEVER mirrors, copies, or interpolates a missing store
+ * column. `enforceNoFabrication` in `retail-matrix.ts` enforces this at the
+ * matrix boundary and downgrades any non-scraped "ok" cell to N/A.
  */
 function demoEstimatesEnabled(): boolean {
-    const v = process.env.DEMO_ESTIMATED_PRICES;
-    return v !== 'false' && v !== '0';
+    const v = (process.env.DEMO_ESTIMATED_PRICES ?? '').toLowerCase();
+    return v === 'true' || v === '1';
 }
 
 /** Deterministic [-1, 1) jitter from a seed string — stable across requests. */
