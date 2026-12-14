@@ -1,0 +1,9 @@
+# Local-only Claude Code settings (per machine, not shared)
+.claude/settings.local.json
+**/.claude/settings.local.json
+
+# Local browser-automation scratch and screenshots
+**/.playwright-mcp/
+buildcompare-sa/login-page.png
+
+.DS_Store
