@@ -1,6 +1,6 @@
 # 003: No route invents a price, and no critical/high vulnerability ships
-status: in-review
-owner: reviewer
+status: done
+owner: tester
 branch: fix/003-security-and-laws
 depends-on: 001
 
@@ -22,7 +22,7 @@ and several high.
 - [x] (PM, deferred from 001) `src/app/auth/callback/route.ts` validates `next` with `resolveSafeNextPath` (no open redirect via `next=@evil.com`).
 
 ## Proven on real data
-- [ ] Running app on the branch: BoQ upload and export still work after the Next upgrade.
+- [x] Running app on the branch: BoQ upload and export still work after the Next upgrade. Local `next build` + `next start` of HEAD 2fe1309 against prod Supabase, synthetic 9-line BoQ (`001-evidence/r2-synthetic-boq.xlsx`: 1 Preliminaries + 8 trade lines). Preliminaries line shows "P&G Allowance · N/A · Awaiting quote" (pre-003 showed "Site office (container) rental: R 3 500,00"); all 8 trade lines show "No Pricing Available" (pre-003 showed "≈ R … (indicative)"); Grand Bid Estimate R 0,00 (pre-003 R 3 500,00). `/api/prices/boq-batch` response: every line `bestPrice: null`, `quotes: []`, `averagePrice: 0`, all 7 matrix cells `priceZar: null`, no `indicativeEstimateZar`; source `no-retail-pricing` (Preliminaries) / `awaiting-quote` (8 trade lines); stats `{total:9, failed:8, nonRetail:1, cached:0}`, so nothing came from `price_cache`. Sourcing File export: every supplier and Cheapest cell N/A, Total Materials N/A; only ZAR values are BCCEI labour (gazette rate × hours/unit × qty). Evidence: scratchpad `003-evidence/` (03-boq-priced-all-na.png, 04-boq-batch-response.json, 06-…Sourcing….xlsx, 07-route-checks.txt).
 
 ## Notes / log
 
@@ -44,3 +44,15 @@ Branch `fix/003-security-and-laws`, cut from `origin/chore/001-commit-pending-wo
 Checks (from `buildcompare-sa/`): `tsc --noEmit` clean · `npm test` 19 suites / 339 tests pass (baseline 17 / 333) · `eslint src/` 0 errors, 51 warnings (unchanged) · `npm run build` OK with placeholder Supabase env · `npm audit --omit=dev`: before 9 (1 critical, 7 high, 1 moderate), after 0.
 
 Left for others: Proven-on-real-data (Tester). Fabricated numbers still in consumer UI that 004 deletes: `MarketTicker.tsx` hardcoded prices (rendered by Dashboard), `SmartEstimator` sanity-bound R ranges, `landed-cost.ts` transport estimate, `deliveryCostRange` delivery fees on quotes (resolver + compare). Outside `src/`: `scraper/` and `boq_analyzer.py` (retired, 004). Full `npm audit` (incl. dev) still lists dev-only advisories (brace-expansion high, glob/minimatch moderate).
+
+### 2026-12-14 · Tester
+- 2026-12-14 Tester: PASS. HEAD 2fe1309 (detached, = origin/fix/003-security-and-laws). Account `e2e+1797264060@buildcompare.test` (prod Supabase).
+  - Checks: `npm ci` OK · `tsc --noEmit` clean · `npm test` 19 suites / 339 tests pass · `eslint src/` 0 errors, 51 warnings · `npm run build` OK · `npm audit --omit=dev` 0 vulnerabilities · `gh pr checks 2` all 4 pass (Frontend, 2× Vercel, Preview Comments).
+  - Core proof (BoQ path): no invented ZAR anywhere on screen, in the boq-batch JSON or in the export (see "Proven on real data").
+  - `/api/estimate`: 404 anon (GET/POST) and 404 logged in. `/auth/callback?next=` `//evil.com`, `@evil.com`, `/%5Cevil.com`, `https://evil.com` (no code, and with a bogus code): all 307 to same-origin `/auth/auth-code-error`, never off-origin.
+  - Findings NOT failing 003 (new tasks):
+    1. Pre-existing parser bug (also visible in 001 evidence): `tryDirectBoQParse` reads the "Item No" column as quantity (qty 1.1, 1.2, 2.1 … instead of 24, 12.5, 85 …); QTY_ALIASES contains `no`. BCCEI labour in the export (R1,891.82 total) is therefore computed on wrong quantities. Wrong numbers reach the export, so this should be next-up.
+    2. UI vs export disagree on labour: UI "BCCEI Compliant Labour Total" R 0,00, export "Total Labour Estimate" R1,891.82 (the UI reads `bestPrice.laborCostEstimate`, which is null when there is no quote).
+    3. Stale copy: Grand Bid card subtitle still says "Materials + P&G site rates + BCCEI labour"; footer still says "Some results are currently shown as Market Estimates"; showing "R 0,00" as a Grand Bid when 0 of 9 lines are priced reads as a real total (consider N/A).
+    4. Consumer UI for 004: dashboard `MarketTicker` shows hardcoded prices (Cement 42.5N R109.50, Y12 Rebar R115.00, Stock Bricks R3200.00, …); `/api/prices/compare` `comparisonNote` says "Price difference between grades is typically R5–R10" (static ZAR claim).
+
