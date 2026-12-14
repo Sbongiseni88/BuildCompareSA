@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import SplashScreen from './SplashScreen';
 import PWAInstallPrompt from './PWAInstallPrompt';
 

@@ -6,7 +6,6 @@ import {
     Zap,
     Droplets,
     PaintBucket,
-    Maximize,
     DoorOpen,
     ArrowUpFromLine
 } from 'lucide-react';

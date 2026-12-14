@@ -44,7 +44,18 @@ next-env.d.ts
 buildcompare-9afbd-firebase-adminsdk-fbsvc-8c39a6c12f.json
 .env*.local
 
+# Python virtualenvs. Both locations: `venv/` at this package root (1.4 GB)
+# was untracked but NOT ignored, so it showed up in every `git status` and in
+# any tool that walks the working tree.
+venv/
 scraper/venv/
+.venv/
+
+# Playwright CLI scratch dir — vendored JS that pollutes repo-wide greps.
+.playwright-cli/
+
+# Scraper/report output dir.
+output/
 
 # python and backend caching
 __pycache__/

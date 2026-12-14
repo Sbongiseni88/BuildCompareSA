@@ -28,7 +28,9 @@ import {
     ELECTRICAL_SPECIALIST_STORES,
     blankMatrix,
     assertSymmetric,
-    cheapestQuote,
+    enforceNoFabrication,
+    detectMirrorAnomaly,
+    isScrapedQuote,
     logMatrixNa,
     type RetailMatrix,
     type RetailStore,
@@ -39,6 +41,7 @@ import { estimatePgService, type PgServiceEstimate } from '@/lib/pg-services';
 import { mapLegacyToTenderCategory, guessTenderCategory } from '@/lib/tender-categories';
 import { estimateLabour } from '@/lib/bccei/labour';
 import { isBoqCategory, type BoqCategory } from '@/lib/bccei/labour-defaults';
+import { normalizeScrapeQuery } from '@/lib/scrape-query-normalize';
 
 /**
  * Resolve a material's tender category.
@@ -56,6 +59,7 @@ function resolveTenderCategory(material: Material): BoqCategory {
     return mapLegacyToTenderCategory(material.category || 'other');
 }
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
 // ── Cache Settings ───────────────────────────────────────────────────────────
@@ -70,7 +74,21 @@ interface CachedBatchResult {
 const AI_RESOLVED_CACHE = new Map<string, CachedBatchResult>();
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 
-const cacheDir = path.join(process.cwd(), '.next', 'cache');
+/**
+ * Where the warm AI-estimate cache is persisted between invocations.
+ *
+ * This previously wrote into `.next/cache`, i.e. the BUILD OUTPUT directory.
+ * Two problems: it treated a build artifact as a runtime data store (so a
+ * rebuild or `.next` clean silently wiped it), and on Vercel/Lambda the
+ * deployment filesystem is read-only, so every write threw and was swallowed
+ * by the catch below — the cache never persisted in production at all.
+ *
+ * `os.tmpdir()` is the one writable location on those platforms (/tmp), and is
+ * the correct home for regenerable scratch data. It is per-instance and
+ * ephemeral, which matches what this cache actually is: a best-effort warm
+ * start, never a source of truth.
+ */
+const cacheDir = path.join(os.tmpdir(), 'buildcompare-cache');
 const cacheFilePath = path.join(cacheDir, 'ai-prices-cache.json');
 
 function loadCacheFromFile() {
@@ -191,6 +209,74 @@ export interface BatchResolveResult {
     };
 }
 
+// ── Scrape entry-point query normalization ───────────────────────────────────
+
+/**
+ * Final canonicalisation of a material's search query at the IMMEDIATE
+ * entry point of every web-search trigger. `generateSearchString` strips
+ * BoQ verbiage; `normalizeScrapeQuery` canonicalises sizing/units/casing
+ * and removes math/formula characters so retail search engines (which are
+ * highly sensitive to formatting) consistently land on the right product.
+ */
+function scrapeQueryFor(material: Material): string {
+    const base = material.search_string || generateSearchString(material.name);
+    const normalised = normalizeScrapeQuery(base).query;
+    return normalised || base;
+}
+
+// ── Integrity guard (zero-fabrication contract) ──────────────────────────────
+
+/**
+ * Applies the data-integrity contract for a single BatchPriceResult:
+ *
+ *  - `enforceNoFabrication` downgrades any "ok" cell whose source isn't a
+ *    verified per-store scrape to N/A (price wiped, source retained for
+ *    audit). With `allowEstimates: true` it's a no-op — used only by the
+ *    explicit DEMO_ESTIMATED_PRICES path.
+ *  - `detectMirrorAnomaly` logs any two stores reporting identical prices,
+ *    the historical "Cashbuild always wins" bias signature.
+ *  - BatchQuotes are re-derived from the cleaned matrix so the per-store
+ *    list, cheapest pick, average, and potential savings never reference
+ *    a cell that the matrix has already disowned.
+ *
+ * The function NEVER invents data. If the cleaned matrix has no priced
+ * cells, the returned result has zero quotes, null bestPrice, and zero
+ * potential savings — exactly what an honest "no real data" line looks
+ * like for both the API consumer and the Excel exporter.
+ */
+function applyIntegrityGuard(
+    result: BatchPriceResult,
+    opts: { allowEstimates: boolean; query: string },
+): BatchPriceResult {
+    const cleanMatrix = enforceNoFabrication(result.matrix, opts);
+    detectMirrorAnomaly(cleanMatrix, opts.query);
+
+    const survivingQuotes = result.quotes.filter((q) => {
+        const cell = cleanMatrix[q.store as RetailStore];
+        return cell != null && isScrapedQuote(cell) && Math.abs(cell.priceZar! - q.price) < 0.005;
+    });
+    survivingQuotes.sort((a, b) => a.price - b.price);
+
+    const best = survivingQuotes[0] ?? null;
+    const avg = survivingQuotes.length
+        ? survivingQuotes.reduce((sum, q) => sum + q.price, 0) / survivingQuotes.length
+        : 0;
+    const potentialSavings = best
+        ? Math.round((avg - best.price) * result.material.quantity * 100) / 100
+        : 0;
+
+    return {
+        ...result,
+        matrix: cleanMatrix,
+        quotes: opts.allowEstimates ? result.quotes : survivingQuotes,
+        bestPrice: opts.allowEstimates ? result.bestPrice : best,
+        averagePrice: opts.allowEstimates
+            ? result.averagePrice
+            : Math.round(avg * 100) / 100,
+        potentialSavings: opts.allowEstimates ? result.potentialSavings : potentialSavings,
+    };
+}
+
 // ── Tender helpers (matrix + BCCEI labour) ───────────────────────────────────
 
 function buildMatrixFromQuotes(
@@ -260,7 +346,7 @@ function resultFromCachedMatrix(
     cached: CachedMatrix,
     matchedCatalogueQuery?: string,
 ): BatchPriceResult {
-    const searchTerm = material.search_string || generateSearchString(material.name);
+    const searchTerm = scrapeQueryFor(material);
     const quotes: BatchQuote[] = [];
 
     for (const store of RETAIL_STORES) {
@@ -319,25 +405,31 @@ function bcceiForMaterial(material: Material): BatchPriceResult['bccei'] {
     };
 }
 
-// ── Demo estimated per-store spread ──────────────────────────────────────────
+// ── Demo estimated per-store spread (Sev-1 quarantine, OFF by default) ───────
 
 /**
- * DEMO MODE. When enabled (default), an indicative mid-market estimate is
- * expanded into a believable per-store spread so the price search and Excel
- * export populate for SMME demos instead of showing all-N/A.
+ * DEMO MODE.
  *
- * These are clearly ESTIMATES, NOT scraped prices. Crucially the spread is
- * NOT the old deterministic `pricePosition` curve (which crowned Cashbuild on
- * every line): each store's offset is dominated by a per-(item,store)
- * deterministic jitter, so the cheapest supplier varies line to line.
+ * When enabled, an indicative mid-market estimate is expanded into a
+ * synthesized per-store spread so the price search and Excel export populate
+ * for SMME demos instead of showing all-N/A. These values are NOT scraped
+ * prices, never traceable to a retailer, and they were the root cause of the
+ * "system serves fabricated quotes as if real" Sev-1 integrity violation
+ * flagged in the pricing-loop truth-establishment brief.
  *
- * Real prices always win: the warm price_cache (pipeline-scraped) is checked
- * BEFORE this path, so once live scraping lands these estimates only fill the
- * gaps. Set `DEMO_ESTIMATED_PRICES=false` to restore strict N/A behaviour.
+ * Defaults to **OFF**. The flag is opt-in only — set `DEMO_ESTIMATED_PRICES=true`
+ * (or `=1`) to re-enable the synthesized spread for a controlled demo run.
+ * Any other value (unset, empty, "false", "0", anything else) keeps the
+ * loop strictly truthful: cache → market-knowledge → honest N/A with a
+ * single labelled indicative estimate alongside.
+ *
+ * The strict path NEVER mirrors, copies, or interpolates a missing store
+ * column. `enforceNoFabrication` in `retail-matrix.ts` enforces this at the
+ * matrix boundary and downgrades any non-scraped "ok" cell to N/A.
  */
 function demoEstimatesEnabled(): boolean {
-    const v = process.env.DEMO_ESTIMATED_PRICES;
-    return v !== 'false' && v !== '0';
+    const v = (process.env.DEMO_ESTIMATED_PRICES ?? '').toLowerCase();
+    return v === 'true' || v === '1';
 }
 
 /** Deterministic [-1, 1) jitter from a seed string — stable across requests. */
@@ -367,7 +459,7 @@ function buildEstimatedQuotes(
     tenderCategory: BoqCategory,
     labour: number,
 ): BatchQuote[] {
-    const searchTerm = material.search_string || generateSearchString(material.name);
+    const searchTerm = scrapeQueryFor(material);
     const quotes: BatchQuote[] = [];
     for (const store of RETAIL_STORES) {
         if (!storeStocksCategory(store, tenderCategory)) continue;
@@ -514,8 +606,11 @@ async function batchAIEstimate(materials: Material[]): Promise<Map<string, Batch
     const results = new Map<string, BatchPriceResult>();
     if (materials.length === 0) return results;
 
-    // Build the batch prompt
-    const itemList = materials.map((m, i) => `${i + 1}. "${m.search_string || m.name}" (qty: ${m.quantity} ${m.unit})`).join('\n');
+    // Build the batch prompt — pre-normalise each query so the LLM
+    // sees the same canonical text the scraper sees (consistent matching).
+    const itemList = materials
+        .map((m, i) => `${i + 1}. "${scrapeQueryFor(m)}" (qty: ${m.quantity} ${m.unit})`)
+        .join('\n');
 
     const prompt = `You are a South African building materials pricing expert.
 For each item below, estimate ONE typical mid-market retail price in ZAR
@@ -836,13 +931,25 @@ export async function resolveBatchPrices(
         });
     }
 
-    const knowledgeMatchedCount = allResults.filter(r => r.source === 'market-knowledge').length;
-    const aiEstimatedCount = allResults.filter(
+    // Absolute zero-fabrication guard — runs over EVERY result before
+    // the response leaves the resolver. In demo mode (`allowEstimates`)
+    // the guard is a no-op; in strict mode any "ok" cell that didn't
+    // come from a verified per-store scrape is downgraded to N/A and
+    // the quotes/best/avg/savings recomputed to match. This is the
+    // single seam that enforces the contract regardless of which
+    // upstream branch produced the result.
+    const allowEstimates = demoEstimatesEnabled();
+    const guardedResults = allResults.map((r) =>
+        applyIntegrityGuard(r, { allowEstimates, query: r.material.name }),
+    );
+
+    const knowledgeMatchedCount = guardedResults.filter(r => r.source === 'market-knowledge').length;
+    const aiEstimatedCount = guardedResults.filter(
         r => r.source === 'ai-batch-estimate' && (r.indicativeEstimateZar ?? 0) > 0,
     ).length;
 
     return {
-        results: allResults,
+        results: guardedResults,
         stats: {
             total: materials.length,
             knowledgeMatched: knowledgeMatchedCount,

@@ -1,0 +1,70 @@
+name: CI
+
+# NOTE ON LOCATION: this file must live at <repo-root>/.github/workflows/.
+# It previously sat at buildcompare-sa/.github/workflows/ci.yml, where GitHub
+# Actions never reads it — so CI silently never ran. The `working-directory:
+# ./buildcompare-sa` below is what makes the repo-root location correct.
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    types: [opened, synchronize]
+
+# The Python scraper is retired for v1 (decision L-09: supplier quotes are the
+# only price source), so it has no CI job. Task 004 deletes the code itself.
+jobs:
+  frontend:
+    name: Frontend (Next.js)
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./buildcompare-sa
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Setup Node.js environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: ./buildcompare-sa/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check Linting
+        run: npm run lint
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Run Jest Tests
+        run: npm test
+
+      # `tsc --noEmit` does NOT catch Next.js-specific build failures (server/
+      # client boundary violations, bad route exports, unresolved server-only
+      # imports). Without this step those ship green and break in production.
+      - name: Production build
+        # Placeholder PUBLIC values: the build only needs these to be present
+        # (they are inlined into the client bundle and never contacted at build
+        # time). Using placeholders keeps CI independent of repo secrets and
+        # guarantees this artefact can never talk to a real project.
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+        run: npm run build
+
+      # Reports known-exploitable dependencies (high and above).
+      # TEMPORARY: continue-on-error because the current Next.js version has a
+      # critical advisory. Task 003 upgrades Next and removes continue-on-error
+      # so this step gates the build again.
+      - name: Dependency audit (high and above)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+

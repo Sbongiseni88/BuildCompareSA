@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { requireUser } from '@/lib/api-auth';
+import { checkRateLimit, getRateLimitHeaders } from '@/lib/rate-limit';
 import { getDeepseekClient, checkDeepseekConfigured } from '@/lib/deepseek';
 
 interface SpecsPayload {
@@ -10,6 +12,18 @@ interface SpecsPayload {
 }
 
 export async function POST(request: Request) {
+    // Paid DeepSeek inference — verified callers only.
+    const auth = await requireUser();
+    if (!auth.ok) return auth.response;
+
+    const rateLimitResult = checkRateLimit(auth.user.id, 'default');
+    if (!rateLimitResult.success) {
+        return NextResponse.json(
+            { error: 'Rate limit exceeded. Please wait before trying again.' },
+            { status: 429, headers: getRateLimitHeaders(rateLimitResult) }
+        );
+    }
+
     try {
         const specs: SpecsPayload = await request.json();
 

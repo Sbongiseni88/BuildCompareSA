@@ -9,7 +9,6 @@ import {
     User,
     Mail,
     Shield,
-    Calendar,
     LogOut,
     Edit2,
     Save,
@@ -151,6 +150,10 @@ export default function AccountProfile() {
             abortController.abort();
             clearTimeout(hardFailsafe);
         };
+    // Deliberately keyed on user?.id, not on individual `user` fields. This
+    // effect seeds the profile form ONCE per user; re-running it whenever a
+    // metadata field changes identity would clobber in-progress edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.id, authLoading, supabase, fetchAttempt]);
 
     const handleUpdateProfile = async () => {

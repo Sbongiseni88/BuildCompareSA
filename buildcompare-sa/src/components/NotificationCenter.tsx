@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Bell, TrendingDown, AlertTriangle, Package, Settings, Check, X, Trash2 } from 'lucide-react';
+import { Bell, TrendingDown, AlertTriangle, Package, Settings, Check, Trash2 } from 'lucide-react';
 
 import { createClient } from '@/utils/supabase/client';
 import { useAuthContext } from '@/contexts/AuthContext';
@@ -74,34 +74,58 @@ export default function NotificationCenter() {
 
     const unreadCount = notifications.filter(n => !n.read).length;
 
+    // Each mutation updates local state optimistically, then ROLLS BACK if the
+    // write is rejected. Previously the returned `error` was discarded, so an
+    // RLS denial looked like success until the next refresh restored the rows.
     const markAllRead = async () => {
         if (!user) return;
+        const snapshot = notifications;
         setNotifications(prev => prev.map(n => ({ ...n, read: true })));
-        await supabase
+
+        const { error } = await supabase
             .from('notifications')
             .update({ read: true })
             .eq('user_id', user.id)
             .eq('read', false);
+
+        if (error) {
+            console.error('Failed to mark notifications read:', error.message);
+            setNotifications(snapshot);
+        }
     };
 
     const markAsRead = async (id: string) => {
         const notif = notifications.find(n => n.id === id);
         if (notif?.read) return;
 
+        const snapshot = notifications;
         setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
-        await supabase
+
+        const { error } = await supabase
             .from('notifications')
             .update({ read: true })
             .eq('id', id);
+
+        if (error) {
+            console.error('Failed to mark notification read:', error.message);
+            setNotifications(snapshot);
+        }
     };
 
     const clearAll = async () => {
         if (!user) return;
+        const snapshot = notifications;
         setNotifications([]);
-        await supabase
+
+        const { error } = await supabase
             .from('notifications')
             .delete()
             .eq('user_id', user.id);
+
+        if (error) {
+            console.error('Failed to clear notifications:', error.message);
+            setNotifications(snapshot);
+        }
     };
 
     const getIcon = (type: NotificationItem['type'], title: string) => {

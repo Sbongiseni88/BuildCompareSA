@@ -18,7 +18,6 @@ import {
     X,
     Check,
     Loader2,
-    Calculator,
     Zap,
 } from 'lucide-react';
 import { Project } from '@/types';
@@ -124,6 +123,7 @@ export default function ProjectsManager({
                 createdAt: new Date(p.created_at),
                 totalBudget: Number(p.total_budget),
                 spent: Number(p.spent),
+                unpricedLineCount: Number(p.unpriced_line_count ?? 0),
                 status: p.status as any,
                 materials: (p.project_materials || []).map((m: any) => ({
                     id: m.id,
@@ -172,6 +172,10 @@ export default function ProjectsManager({
             if (abortControllerRef.current) abortControllerRef.current.abort();
             clearTimeout(hardFailsafe);
         };
+    // `fetchProjects` is redefined every render, so listing it here would make
+    // this effect re-run on every render — an infinite fetch loop. Keyed on the
+    // identity that should actually trigger a refetch instead.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.id, authLoading]);
 
     const filteredProjects = useMemo(() => projects.filter(project => {
@@ -190,15 +194,6 @@ export default function ProjectsManager({
         }).format(value);
     }, []);
 
-    const getStatusColor = useCallback((status: string) => {
-        switch (status) {
-            case 'active': return 'badge-success';
-            case 'completed': return 'badge-info';
-            case 'on-hold': return 'badge-warning';
-            default: return 'badge-info';
-        }
-    }, []);
-
     const handleCreateProject = async () => {
         if (!newProjectName || !newProjectLocation || !newProjectBudget) return;
         if (!user) {
@@ -215,6 +210,7 @@ export default function ProjectsManager({
             createdAt: new Date(),
             totalBudget: parseFloat(newProjectBudget),
             spent: 0,
+            unpricedLineCount: 0,
             status: 'active',
             materials: [],
             _pending: true,
@@ -225,6 +221,10 @@ export default function ProjectsManager({
         const savedLocation = newProjectLocation;
         const savedBudget = newProjectBudget;
 
+        // `isCreating` gates the submit button's spinner and disabled state, but
+        // nothing ever set it — so the button stayed live during the round trip
+        // and a double-click could create two projects.
+        setIsCreating(true);
         setProjects(prev => [placeholderProject, ...prev]);
         setShowCreateModal(false);
         setNewProjectName('');
@@ -240,7 +240,10 @@ export default function ProjectsManager({
                     location: savedLocation,
                     total_budget: parseFloat(savedBudget),
                     status: 'active',
-                    spent: 0
+                    // `spent` is deliberately NOT sent: it is maintained by
+                    // the project_materials_spend_sync trigger (see
+                    // supabase/project_spend.sql). Writing it here would race
+                    // the trigger and reintroduce the always-zero bug.
                 }])
                 .select()
                 .single();
@@ -257,6 +260,7 @@ export default function ProjectsManager({
                         createdAt: new Date(data.created_at),
                         totalBudget: Number(data.total_budget),
                         spent: Number(data.spent),
+                        unpricedLineCount: Number(data.unpriced_line_count ?? 0),
                         status: data.status,
                         materials: []
                     } : p
@@ -271,6 +275,8 @@ export default function ProjectsManager({
             setNewProjectBudget(savedBudget);
             setShowCreateModal(true);
             showError(`Failed to create project: ${error.message || 'Unknown error'}`);
+        } finally {
+            setIsCreating(false);
         }
     };
 
@@ -304,7 +310,10 @@ export default function ProjectsManager({
                 quantity: parseFloat(newMaterialQuantity),
                 unit: newMaterialUnit,
                 category: newMaterialCategory,
-                estimated_price: 0 // Default
+                // NULL = "not priced yet", which is the truth for a manually
+                // added line. 0 would mean "this material is free" and would
+                // be summed into the project's spend as such.
+                estimated_price: null as number | null,
             };
 
             const { data, error } = await supabase
@@ -352,66 +361,71 @@ export default function ProjectsManager({
 
     return (
         <div className="space-y-6 animate-fade-in">
-            {/* Header */}
+            {/* Header — stacks cleanly on every viewport; the New Project
+                button stays a full-width primary action on narrow screens
+                so it never sits under a wrapped headline. */}
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div>
-                    <h1 className="text-3xl font-extrabold text-white">Project Folders</h1>
-                    <p className="text-slate-300 text-lg mt-1">Manage your construction projects and track material costs</p>
+                    <h1 className="text-3xl md:text-4xl font-black text-white tracking-tight">Project Folders</h1>
+                    <p className="text-slate-300 text-base md:text-lg mt-1 font-medium">
+                        Track tenders, materials, and budgets across every active site.
+                    </p>
                 </div>
                 <button
                     onClick={() => setShowCreateModal(true)}
-                    className="btn-primary flex items-center gap-2 min-h-[48px] text-lg font-bold"
+                    className="btn-primary flex items-center justify-center gap-2 h-12 min-h-[48px] text-base md:text-lg font-bold w-full md:w-auto"
                 >
                     <Plus className="w-5 h-5" />
                     New Project
                 </button>
             </div>
 
-            {/* Stats Cards */}
+            {/* Stats Cards — tabular-nums on every currency value so the
+                row reads like the summary block of a Bill of Quantities. */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="glass-card p-5">
-                    <p className="text-sm text-slate-400 uppercase tracking-wider font-bold">Total Projects</p>
-                    <p className="text-3xl font-extrabold text-white mt-1">{stats.total}</p>
+                    <p className="text-xs sm:text-sm text-slate-400 uppercase tracking-wider font-bold">Total Projects</p>
+                    <p className="text-3xl md:text-4xl font-black text-white mt-1.5 num-tabular leading-none">{stats.total}</p>
                 </div>
                 <div className="glass-card p-5">
-                    <p className="text-sm text-slate-400 uppercase tracking-wider font-bold">Active</p>
-                    <p className="text-3xl font-extrabold text-green-400 mt-1">{stats.active}</p>
+                    <p className="text-xs sm:text-sm text-slate-400 uppercase tracking-wider font-bold">Active</p>
+                    <p className="text-3xl md:text-4xl font-black text-green-400 mt-1.5 num-tabular leading-none">{stats.active}</p>
                 </div>
                 <div className="glass-card p-5">
-                    <p className="text-sm font-bold text-slate-400 uppercase tracking-wider">Total Budget</p>
-                    <p className="text-2xl font-extrabold text-yellow-400 mt-1">{formatCurrency(stats.totalBudget)}</p>
+                    <p className="text-xs sm:text-sm font-bold text-slate-400 uppercase tracking-wider">Total Budget</p>
+                    <p className="text-2xl md:text-3xl font-black text-yellow-400 mt-1.5 num-tabular leading-none">{formatCurrency(stats.totalBudget)}</p>
                 </div>
                 <div className="glass-card p-5">
-                    <p className="text-sm font-bold text-slate-400 uppercase tracking-wider">Total Spent</p>
-                    <p className="text-2xl font-extrabold text-white mt-1">{formatCurrency(stats.totalSpent)}</p>
+                    <p className="text-xs sm:text-sm font-bold text-slate-400 uppercase tracking-wider">Total Spent</p>
+                    <p className="text-2xl md:text-3xl font-black text-white mt-1.5 num-tabular leading-none">{formatCurrency(stats.totalSpent)}</p>
                 </div>
             </div>
 
-            {/* Filters */}
+            {/* Filters — search + status pills. The pill row stacks 2-up on
+                mobile (every tap target sits at h-12 with generous gap),
+                inline row from sm: up. */}
             <div className="glass-card p-4">
                 <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 items-stretch sm:items-center">
-                    {/* Search */}
                     <div className="flex-1 relative">
-                        <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                        <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 pointer-events-none" />
                         <input
                             type="text"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Search projects..."
-                            className="input-field pl-12 h-12"
+                            placeholder="Search projects by name or site..."
+                            className="input-field pl-12 h-12 text-base font-medium"
+                            aria-label="Search projects"
                         />
                     </div>
 
-                    {/* Status Filter — full-width grid on mobile so each pill is an
-                        easy ≥44px tap target, inline row from sm: up. */}
-                    <div className="grid grid-cols-2 sm:flex gap-3 sm:gap-2">
+                    <div className="grid grid-cols-2 sm:flex gap-2 sm:gap-2">
                         {(['all', 'active', 'completed', 'on-hold'] as const).map((status) => (
                             <button
                                 key={status}
                                 onClick={() => setFilterStatus(status)}
-                                className={`flex items-center justify-center h-11 px-4 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${filterStatus === status
-                                    ? 'bg-yellow-500 text-slate-900'
-                                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                                className={`flex items-center justify-center h-12 px-4 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${filterStatus === status
+                                    ? 'bg-yellow-400 text-slate-950 shadow-lg shadow-yellow-400/20'
+                                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
                                     }`}
                             >
                                 {status.charAt(0).toUpperCase() + status.slice(1).replace('-', ' ')}
@@ -463,16 +477,18 @@ export default function ProjectsManager({
                                 style={{ animationDelay: `${index * 50}ms` }}
                                 onClick={() => setSelectedProject(project)}
                             >
-                                {/* Folder Tab */}
+                                {/* Folder Tab — status renders as a bold professional
+                                    tender badge so an estimator can spot active vs
+                                    on-hold tenders at a glance across a grid of cards. */}
                                 <div className="flex items-center">
-                                    <div className="bg-yellow-500/20 px-5 py-2 rounded-b-none rounded-t-xl border-b-0 border border-yellow-500/20">
-                                        <FolderOpen className="w-5 h-5 text-yellow-400 inline-block mr-2" />
-                                        <span className={`text-sm font-bold px-3 py-1.5 rounded-full min-h-[36px] inline-flex items-center ${
-                                            project.status === 'active' ? 'bg-green-500/20 text-green-400 border border-green-500/30' :
-                                            project.status === 'completed' ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30' :
-                                            'bg-orange-500/20 text-orange-400 border border-orange-500/30'
+                                    <div className="bg-yellow-500/20 px-5 py-2 rounded-b-none rounded-t-xl border-b-0 border border-yellow-500/20 flex items-center gap-2">
+                                        <FolderOpen className="w-5 h-5 text-yellow-400 inline-block" />
+                                        <span className={`tender-badge ${
+                                            project.status === 'active'    ? 'tender-badge--live' :
+                                            project.status === 'completed' ? 'tender-badge--market' :
+                                                                              'tender-badge--estimate'
                                         }`}>
-                                            {(project as any)._pending ? 'Saving...' : project.status.charAt(0).toUpperCase() + project.status.slice(1).replace('-', ' ')}
+                                            {(project as any)._pending ? 'Saving…' : project.status.charAt(0).toUpperCase() + project.status.slice(1).replace('-', ' ')}
                                         </span>
                                     </div>
                                 </div>
@@ -547,11 +563,12 @@ export default function ProjectsManager({
                                         </span>
                                     </div>
 
-                                    {/* Budget Progress */}
+                                    {/* Budget Progress — tabular-nums + heavier weight
+                                        so the spent/total reads like a BoQ line. */}
                                     <div className="mb-4">
-                                        <div className="flex items-center justify-between text-sm mb-2">
-                                            <span className="text-slate-400 font-semibold">Budget</span>
-                                            <span className={`font-bold text-lg ${isOverBudget ? 'text-red-400' : 'text-white'}`}>
+                                        <div className="flex items-center justify-between mb-2 gap-2">
+                                            <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">Budget</span>
+                                            <span className={`font-black text-base md:text-lg num-tabular ${isOverBudget ? 'text-red-400' : 'text-white'}`}>
                                                 {formatCurrency(project.spent)} / {formatCurrency(project.totalBudget)}
                                             </span>
                                         </div>
@@ -573,18 +590,18 @@ export default function ProjectsManager({
                                     {/* Quick View: Last 3 Materials */}
                                     <div className="pt-4 border-t border-slate-700">
                                         <div className="flex items-center justify-between mb-2">
-                                            <div className="flex items-center gap-2 text-sm text-slate-400 font-semibold">
+                                            <div className="flex items-center gap-2 text-sm text-slate-300 font-bold">
                                                 <Package className="w-4 h-4" />
-                                                {project.materials.length} materials
+                                                <span className="num-tabular">{project.materials.length}</span> materials
                                             </div>
                                             <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-yellow-400 transition-colors" />
                                         </div>
                                         {project.materials.length > 0 && (
-                                            <div className="space-y-1">
+                                            <div className="space-y-1.5">
                                                 {project.materials.slice(-3).map((m) => (
                                                     <div key={m.id} className="flex items-center justify-between text-sm">
-                                                        <span className="text-slate-400 truncate max-w-[70%]">{m.name}</span>
-                                                        <span className="text-yellow-400 font-mono font-semibold">{m.quantity} {m.unit}</span>
+                                                        <span className="text-slate-300 truncate max-w-[60%] font-medium">{m.name}</span>
+                                                        <span className="text-yellow-400 font-bold num-tabular">{m.quantity} {m.unit}</span>
                                                     </div>
                                                 ))}
                                             </div>
@@ -771,24 +788,25 @@ export default function ProjectsManager({
                             </button>
                         </div>
 
-                        {/* Project Stats */}
+                        {/* Project Stats — BoQ-style summary block. Three
+                            high-contrast figures, all tabular-nums so they
+                            align column-wise even when currencies differ. */}
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-                            <div className="bg-slate-800/50 rounded-xl p-4 text-center">
-                                <p className="text-xs text-slate-400 uppercase">Budget</p>
-                                <p className="text-xl font-bold text-yellow-400 mt-1">
+                            <div className="bg-slate-800/60 border border-slate-700 rounded-xl p-4 text-center">
+                                <p className="text-[11px] text-slate-400 uppercase tracking-wider font-bold">Budget</p>
+                                <p className="text-2xl font-black text-yellow-400 mt-1.5 num-tabular leading-none">
                                     {formatCurrency(selectedProject.totalBudget)}
                                 </p>
                             </div>
-                            <div className="bg-slate-800/50 rounded-xl p-4 text-center">
-                                <p className="text-xs text-slate-400 uppercase">Spent</p>
-                                <p className="text-xl font-bold text-white mt-1">
+                            <div className="bg-slate-800/60 border border-slate-700 rounded-xl p-4 text-center">
+                                <p className="text-[11px] text-slate-400 uppercase tracking-wider font-bold">Spent</p>
+                                <p className="text-2xl font-black text-white mt-1.5 num-tabular leading-none">
                                     {formatCurrency(selectedProject.spent)}
                                 </p>
                             </div>
-                            <div className="bg-slate-800/50 rounded-xl p-4 text-center">
-                                <p className="text-xs text-slate-400 uppercase">Remaining</p>
-                                <p className={`text-xl font-bold mt-1 ${selectedProject.totalBudget - selectedProject.spent < 0 ? 'text-red-400' : 'text-green-400'
-                                    }`}>
+                            <div className="bg-slate-800/60 border border-slate-700 rounded-xl p-4 text-center">
+                                <p className="text-[11px] text-slate-400 uppercase tracking-wider font-bold">Remaining</p>
+                                <p className={`text-2xl font-black mt-1.5 num-tabular leading-none ${selectedProject.totalBudget - selectedProject.spent < 0 ? 'text-red-400' : 'text-green-400'}`}>
                                     {formatCurrency(selectedProject.totalBudget - selectedProject.spent)}
                                 </p>
                             </div>
@@ -806,17 +824,17 @@ export default function ProjectsManager({
                                     {selectedProject.materials.map((material) => (
                                         <div
                                             key={material.id}
-                                            className="flex items-center justify-between p-3 bg-slate-800/50 rounded-lg"
+                                            className="flex items-center justify-between gap-3 p-3 bg-slate-800/60 border border-slate-700 rounded-lg"
                                         >
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-2 h-2 bg-yellow-400 rounded-full" />
-                                                <span className="text-white">{material.name}</span>
+                                            <div className="flex items-center gap-3 min-w-0">
+                                                <div className="w-2 h-2 bg-yellow-400 rounded-full shrink-0" />
+                                                <span className="text-white font-semibold truncate">{material.name}</span>
                                             </div>
-                                            <div className="flex items-center gap-4">
-                                                <span className="text-sm text-slate-400">
+                                            <div className="flex items-center gap-3 shrink-0">
+                                                <span className="text-sm text-slate-200 font-bold num-tabular">
                                                     {material.quantity} {material.unit}
                                                 </span>
-                                                <span className="badge badge-info">{material.category}</span>
+                                                <span className="tender-badge tender-badge--market">{material.category}</span>
                                             </div>
                                         </div>
                                     ))}
@@ -836,15 +854,22 @@ export default function ProjectsManager({
                             )}
                         </div>
 
-                        <div className="flex gap-3 mt-6 pt-6 border-t border-slate-700">
+                        <div className="flex flex-col sm:flex-row gap-3 mt-6 pt-6 border-t border-slate-700">
                             <button
                                 onClick={() => {
                                     if (onNavigateToCompare) onNavigateToCompare();
                                 }}
-                                className="btn-primary flex-1 flex items-center justify-center gap-2 min-h-[48px]"
+                                className="btn-primary flex-1 flex items-center justify-center gap-2 h-12 min-h-[48px] text-base font-bold"
                             >
-                                <Package className="w-4 h-4" />
+                                <Package className="w-5 h-5" />
                                 Compare Prices
+                            </button>
+                            <button
+                                onClick={() => exportProjectToPDF(selectedProject)}
+                                className="btn-secondary flex-1 flex items-center justify-center gap-2 h-12 min-h-[48px] text-base font-bold"
+                            >
+                                <Download className="w-5 h-5" />
+                                Save Project Report
                             </button>
                         </div>
                     </div>

@@ -111,6 +111,32 @@ async def extract_price(client: httpx.AsyncClient, api_key: str, store: str, que
         return None
 
 
+def _assert_real_scrape_row(row: dict, store: str, query: str) -> None:
+    """
+    Zero-fabrication invariant for an outgoing price_cache row.
+
+    Mirrors the TS-side `enforceNoFabrication` guard (src/lib/retail-matrix.ts).
+    A row reaches the DB only when ALL of the following hold:
+      - price is a finite, strictly positive float
+      - product_name is a non-empty string (the matched product label)
+      - store + material_key + query_text are populated
+
+    If any check fails the function raises AssertionError. The caller in
+    `scrape_one` catches that as a hard signal — a None is returned and
+    the cell stays N/A both in the matrix and in the exported spreadsheet.
+    Never substitute an average, never mirror another store, never write.
+    """
+    price = row.get("price")
+    if not isinstance(price, (int, float)) or not (price > 0):
+        raise AssertionError(f"invalid price for {store}/{query}: {price!r}")
+    if not isinstance(row.get("product_name"), str) or not row["product_name"].strip():
+        raise AssertionError(f"empty product_name for {store}/{query}")
+    if not row.get("material_key"):
+        raise AssertionError(f"empty material_key for {store}/{query}")
+    if row.get("store") != store:
+        raise AssertionError(f"store field mismatch ({row.get('store')!r} vs {store!r})")
+
+
 async def scrape_one(sem, context, client, api_key, store, item) -> dict | None:
     """Scrape + extract one (store, material). Returns an upsert row or None (N/A)."""
     query = item["query"]
@@ -118,6 +144,8 @@ async def scrape_one(sem, context, client, api_key, store, item) -> dict | None:
         try:
             html = await asyncio.wait_for(render_search_html(context, store, query), timeout=35.0)
         except Exception as e:
+            # Timeout / nav-error → cell stays N/A. NEVER substituted with
+            # an average or another store's value (data-integrity contract).
             print(f"  [{store}] scrape failed for '{query}': {type(e).__name__}: {e}")
             return None
         text = extract_meaningful_text(html)
@@ -128,7 +156,7 @@ async def scrape_one(sem, context, client, api_key, store, item) -> dict | None:
         print(json.dumps({"event": "pipeline.store_na", "store": store, "query": query}))
         return None
 
-    return {
+    row = {
         "store": store,
         "material_key": material_key(query),
         "query_text": query,
@@ -136,6 +164,15 @@ async def scrape_one(sem, context, client, api_key, store, item) -> dict | None:
         "price": result["price"],
         "in_stock": result["in_stock"],
     }
+    try:
+        _assert_real_scrape_row(row, store, query)
+    except AssertionError as e:
+        # Defensive: a regression that lets a fabricated/empty row through
+        # is converted to N/A on the spot rather than poisoning the cache.
+        print(json.dumps({"event": "pipeline.row_invariant_violation", "store": store, "query": query, "reason": str(e)}))
+        return None
+
+    return row
 
 
 async def run(dry_run: bool, limit: int | None) -> int:

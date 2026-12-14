@@ -29,7 +29,7 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
     const [profileOpen, setProfileOpen] = useState(false);
     const [unreadCount, setUnreadCount] = useState(0);
 
-    const { user, userProfile } = useAuthContext();
+    const { user } = useAuthContext();
     const supabase = createClient();
 
     React.useEffect(() => {

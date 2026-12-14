@@ -6,6 +6,29 @@ import Link from 'next/link';
 import { useAuthContext } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { Eye, EyeOff } from 'lucide-react';
+import { resolveSafeNextPath } from '@/lib/safe-redirect';
+
+/**
+ * Where to send the user after a successful sign-in.
+ *
+ * The middleware appends `?next=<path>` when it bounces a signed-out visitor,
+ * so login returns them where they were headed.
+ *
+ * Read from `window.location` at call time rather than via `useSearchParams()`:
+ * that hook opts the whole page out of static prerendering unless it sits
+ * inside a Suspense boundary, which fails `next build` for this route. The
+ * value is only needed inside submit handlers — well after hydration — so
+ * there is no reason to make it a render-time dependency.
+ *
+ * The value is untrusted, so it goes through `resolveSafeNextPath`, which
+ * resolves it with the URL parser and accepts only a same-origin result
+ * (otherwise `next` would be an open-redirect vector).
+ */
+function resolveNextPath(): string {
+    if (typeof window === 'undefined') return '/';
+    const raw = new URLSearchParams(window.location.search).get('next');
+    return resolveSafeNextPath(raw, window.location.origin);
+}
 
 export default function LoginPage() {
     const [email, setEmail] = useState('');
@@ -43,7 +66,7 @@ export default function LoginPage() {
         try {
             await signIn(email, password);
             showSuccess('Welcome back!');
-            router.push('/');
+            router.push(resolveNextPath());
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : 'Failed to sign in';
             showError(message);
@@ -58,7 +81,7 @@ export default function LoginPage() {
         try {
             await signInWithGoogle();
             showSuccess('Signed in with Google!');
-            router.push('/');
+            router.push(resolveNextPath());
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : 'Failed to sign in with Google';
             showError(message);

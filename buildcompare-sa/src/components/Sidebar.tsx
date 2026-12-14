@@ -6,7 +6,6 @@ import {
     Calculator,
     Search,
     FolderOpen,
-    Settings,
     LogOut,
     HardHat,
     User,

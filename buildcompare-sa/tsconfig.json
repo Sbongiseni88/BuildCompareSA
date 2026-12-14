@@ -7,6 +7,7 @@
       "esnext"
     ],
     "allowJs": true,
+    "types": ["jest", "node"],
     "skipLibCheck": true,
     "strict": true,
     "noEmit": true,
@@ -36,13 +37,18 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
+  "//exclude": [
+    "Tests are deliberately NOT excluded. They were, which meant `tsc --noEmit`",
+    "(the CI typecheck gate) never looked at 303 tests — so a test could assert",
+    "against a type that no longer existed and still pass review. `types` above",
+    "carries jest + node so the test globals resolve here."
+  ],
   "exclude": [
     "node_modules",
     "supabase",
     "venv",
     "scraper/venv",
-    "**/__tests__/**",
-    "**/*.test.ts",
-    "**/*.test.tsx"
+    ".next",
+    "output"
   ]
 }

@@ -113,7 +113,17 @@ export function useAuth(): UseAuthReturn {
                 if (cancelled) return;
 
                 if (error || !session) {
-                    console.error('Error getting session or session is null:', error);
+                    // "No session" is the EXPECTED state on /login, /signup and
+                    // /forgot-password — the middleware now routes signed-out
+                    // visitors there deliberately. Logging that as an error put
+                    // a red herring in the console on every normal sign-in and
+                    // would mask a genuine auth failure. Only a real error from
+                    // Supabase is error-level; a simply-absent session is info.
+                    if (error) {
+                        console.error('Error getting auth session:', error);
+                    } else {
+                        console.info('🔐 No active session — treating as signed out.');
+                    }
                     setSession(null);
                     setUser(null);
                     setResolved(true);

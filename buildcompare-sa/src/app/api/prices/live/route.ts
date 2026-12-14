@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
+import { requireUser } from '@/lib/api-auth';
+import { checkRateLimit, getRateLimitHeaders } from '@/lib/rate-limit';
 import { runAIChain, isAnyAIProviderConfigured } from '@/lib/ai-chain';
+import { TtlCache } from '@/lib/ttl-cache';
 
 // Vercel serverless functions will timeout in 10-15s natively.
 // We explicitly request up to 60s since Playwright headless scraping takes time.
@@ -7,10 +10,28 @@ export const maxDuration = 60;
 
 // MVP In-Memory Cache. 
 // Keys are sanitized: "builders_cement_gauteng". Stores the parsed JSON array of Date.now() TTL.
-const PRICE_CACHE: Record<string, { timestamp: number; data: any }> = {};
-const CACHE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+// Bounded: keyed on store + arbitrary user query, so an uncapped object here
+// grew one permanent entry per distinct search for the process lifetime.
+const PRICE_CACHE = new TtlCache<unknown>({
+    ttlMs: 2 * 60 * 60 * 1000, // 2 hours
+    maxEntries: 1000,
+});
 
 export async function GET(request: Request) {
+    // Live scraping runs a headless browser against retailer sites under our
+    // IP reputation, then pays for AI extraction. The 'scraping' limit band
+    // (10/min) is deliberately tighter than the default to avoid IP blocks.
+    const auth = await requireUser();
+    if (!auth.ok) return auth.response;
+
+    const rateLimitResult = checkRateLimit(auth.user.id, 'scraping');
+    if (!rateLimitResult.success) {
+        return NextResponse.json(
+            { error: 'Scraping rate limit exceeded. Please wait before trying again.' },
+            { status: 429, headers: getRateLimitHeaders(rateLimitResult) }
+        );
+    }
+
     const { searchParams } = new URL(request.url);
     const store = searchParams.get('store');
     const query = searchParams.get('q');
@@ -34,10 +55,10 @@ export async function GET(request: Request) {
     const cacheKey = `${store}_${cleanQuery}`;
     
     // Check Cache
-    const cachedEntry = PRICE_CACHE[cacheKey];
-    if (cachedEntry && (Date.now() - cachedEntry.timestamp < CACHE_TTL_MS)) {
+    const cachedEntry = PRICE_CACHE.get(cacheKey);
+    if (cachedEntry !== undefined) {
         console.log(`⏱️ Cache HIT for ${cacheKey}`);
-        return NextResponse.json({ success: true, cached: true, results: cachedEntry.data });
+        return NextResponse.json({ success: true, cached: true, results: cachedEntry });
     }
 
     try {
@@ -133,10 +154,7 @@ ${rawText}
         }
 
         // ── CACHE & RETURN ──
-        PRICE_CACHE[cacheKey] = {
-            timestamp: Date.now(),
-            data: parsed
-        };
+        PRICE_CACHE.set(cacheKey, parsed);
 
         return NextResponse.json({ success: true, cached: false, results: parsed });
     } catch (error: any) {
