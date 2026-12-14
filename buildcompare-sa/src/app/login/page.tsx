@@ -7,6 +7,29 @@ import { useAuthContext } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { Eye, EyeOff } from 'lucide-react';
 
+/**
+ * Where to send the user after a successful sign-in.
+ *
+ * The middleware appends `?next=<path>` when it bounces a signed-out visitor,
+ * so login returns them where they were headed.
+ *
+ * Read from `window.location` at call time rather than via `useSearchParams()`:
+ * that hook opts the whole page out of static prerendering unless it sits
+ * inside a Suspense boundary, which fails `next build` for this route. The
+ * value is only needed inside submit handlers — well after hydration — so
+ * there is no reason to make it a render-time dependency.
+ *
+ * Only same-origin absolute paths are honoured. A protocol-relative value
+ * ("//evil.com") is a valid URL path prefix but navigates off-site, so it is
+ * rejected explicitly — otherwise `next` would be an open-redirect vector.
+ */
+function resolveNextPath(): string {
+    if (typeof window === 'undefined') return '/';
+    const raw = new URLSearchParams(window.location.search).get('next');
+    if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return '/';
+    return raw;
+}
+
 export default function LoginPage() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
@@ -43,7 +66,7 @@ export default function LoginPage() {
         try {
             await signIn(email, password);
             showSuccess('Welcome back!');
-            router.push('/');
+            router.push(resolveNextPath());
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : 'Failed to sign in';
             showError(message);
@@ -58,7 +81,7 @@ export default function LoginPage() {
         try {
             await signInWithGoogle();
             showSuccess('Signed in with Google!');
-            router.push('/');
+            router.push(resolveNextPath());
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : 'Failed to sign in with Google';
             showError(message);
