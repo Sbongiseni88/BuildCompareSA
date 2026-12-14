@@ -1,6 +1,6 @@
 # 001: Pending work is reviewed, committed in logical commits and merged
-status: in-progress
-owner: implementer
+status: in-review
+owner: reviewer
 branch: chore/001-commit-pending-work
 depends-on: none
 
@@ -37,3 +37,11 @@ on top of uncommitted work (decision L-04).
   5. Revert `adbaadf` (4th row removes rounding drift from the test).
   6. Low: `/api/prices/compare` on the 10/min band drops results for >10-item searches (PriceSearchHub, deleted in 004) → note only.
   Deferred to 003: `auth/callback/route.ts` unvalidated `next` (`next=@evil.com`).
+- 2026-12-14 Implementer: review fixes pushed; ready for re-review.
+  1. CI `4613310`: build uses placeholder public Supabase values (only `NEXT_PUBLIC_SUPABASE_URL`/`_ANON_KEY` are read at build); scraper job removed (L-09); `npm audit` is `continue-on-error` until 003.
+  2. Open redirect `2fd62d4`: new pure `src/lib/safe-redirect.ts` `resolveSafeNextPath(raw, origin)` parses with `new URL()` and accepts only same-origin (also checked once percent-decoded); login uses it. 13 tests in `safe-redirect.test.ts` (`/\evil.com`, `/%09/evil.com`, `/<TAB>/evil.com`, `//evil.com`, `https://evil.com`, `@evil.com`, `javascript:`, `/%2F/evil.com`, empty/null/undefined, `/dashboard?x=1` allowed).
+  3. Budget alert `155d32e`: per-row plain `insert`, `23505` treated as success; dedupe is the partial index `notifications_unread_user_title_idx` (user_id, title) WHERE read = false. SQL comment updated.
+  4. `recalc_project_spend` `5f08a91`: `REVOKE EXECUTE ON FUNCTION public.recalc_project_spend(UUID) FROM PUBLIC, anon, authenticated`; comment notes it is only called from the trigger function and the backfill (both as owner). Not applied to any DB yet (005).
+  5. Revert `f052501` of `adbaadf`: drift test back to 3 rows (33.33 x 3); passes.
+  Checks: tsc 0 errors · jest 316/316 (17 suites) · eslint 0 errors / 56 warnings · `next build` passes with placeholder env. CI run 49301681439: Frontend pass (audit step still fails underneath, non-blocking), Vercel previews pass.
+  Not touched: item 6 (note only), auth/callback `next` (003).
