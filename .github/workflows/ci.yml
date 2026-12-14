@@ -60,11 +60,8 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
         run: npm run build
 
-      # Reports known-exploitable dependencies (high and above).
-      # TEMPORARY: continue-on-error because the current Next.js version has a
-      # critical advisory. Task 003 upgrades Next and removes continue-on-error
-      # so this step gates the build again.
+      # Fails the build on any known high or critical advisory in a
+      # production dependency.
       - name: Dependency audit (high and above)
-        continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
 
